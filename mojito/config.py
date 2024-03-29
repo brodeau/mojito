@@ -212,7 +212,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             #
         elif irk==80:
             rc_d_ss = 74.75
-            rcFracOverlapOK = 0.05
+            rcFracOverlapOK = 0.05 ; #old
             rc_maxDevMeanAreaQuads = 16
             rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 1.e-1, 1.e-1, 1.e-1, 0.025
             if mode=='model':            
@@ -222,7 +222,9 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             #
         elif irk==160:
             rc_d_ss = 156.
-            rcFracOverlapOK = 0.1
+            #rcFracOverlapOK = 0.1 ;# old
+            rcFracOverlapOK = 0.15 ;# 2024?
+            #rcFracOverlapOK = 0.2 ;# 2024?
             rc_maxDevMeanAreaQuads = 32
             rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 7.5e-2, 7.5e-2, 7.5e-2, 0.02
             if mode=='model':            
@@ -232,8 +234,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             #
         elif irk==320:
             rc_d_ss = 315.6
-            #rcFracOverlapOK = 0.2; #ok
-            rcFracOverlapOK = 0.3; # better
+            rcFracOverlapOK = 0.2; #best 2024 RGPS
             rc_maxDevMeanAreaQuads = 64
             rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 5.e-2, 5.e-2, 5.e-2, 0.01
             if mode=='model':
@@ -243,7 +244,8 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             #
         elif irk==640:
             rc_d_ss = 636.
-            rcFracOverlapOK = 0.5 ; #??? best?
+            rcFracOverlapOK = 0.3 ; #??? 2024
+            #rcFracOverlapOK = 0.5 ; #??? best?
             rc_maxDevMeanAreaQuads = 128
             rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 2.5e-2, 2.5e-2, 2.5e-2, 0.01
             if mode=='model':
