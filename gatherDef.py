@@ -34,28 +34,21 @@ if __name__ == '__main__':
     lgroup = False
     if len(argv)==6:
         lgroup = (argv[5]=='S')
-        if lgroup:
-            listnpz = np.sort( glob(cd_in+'/'+cprefixIn+'*'+cidorg+'*_dt'+cdtbin+'*_SLCT'+creskm+'km.npz') )
-            print(cd_in+'/'+cprefixIn+'*'+cidorg+'*_dt'+cdtbin+'*_SLCT'+creskm+'km.npz')
-        else:
-            mjt.printEE('argument 6 can only be "S"!!!')
-
-    else:
-        listnpz1 = np.sort( glob(cd_in+'/'+cprefixIn+'*'+cidorg+'*'+cdtbin+'*_'+creskm+'km.npz') )
-        #listnpz2 = np.sort( glob(cd_in+'/'+cprefixIn+'*'+cidorg+'*'+cdtbin+'*_*-'+creskm+'km.npz') )
+        # if lgroup: will look for re-gathered files `SLCT`+res !
     
-        #if len(listnpz1)>0 and len(listnpz2)>0:
-        #    mjt.printEE('we have both npz files with suffixes lile `*_Xkm` and `_Y-Xkm` !!!')
-        #if len(listnpz2)>0:
-        #    lrlstKM = True
-        #    listnpz = listnpz2
-        #else:
-        lrlstKM = False
-        listnpz = listnpz1
-        
-                    
     # Polpulating deformation files available:    
+    print(' *** Searching for deformation files with follwoing pattern:')    
+    if lgroup:
+        cfptrn = cd_in+'/'+cprefixIn+''+cidorg+'_S*_dt'+cdtbin+'*_SLCT'+creskm+'km.npz'
+    else:
+        cfptrn = cd_in+'/'+cprefixIn+'*'+cidorg+'*'+cdtbin+'*_'+creskm+'km.npz'
+    
+    print('     => '+cfptrn)
+    listnpz = np.sort( glob(cfptrn) )
+    
     nbFiles = len(listnpz)
+    if nbFiles<1:
+        mjt.printEE('no `npz` files found!')
     print('\n *** We found '+str(nbFiles)+' deformation files into '+cd_in+' !')
     print('      => files to gather into a single one:',listnpz,'\n')
 
@@ -73,7 +66,11 @@ if __name__ == '__main__':
             nPnts =      data['Npoints']
             if kf==0:
                 corigin = str(data['origin'])
+                print(' *** Getting resolution info in file '+ff+' !')
                 reskm   = int(data['reskm_nmnl'])
+                print('      => '+str(reskm)+' km !')
+                if str(reskm) != creskm:
+                    mjt.printEE('spatial scale (km) passed as argument does not match that found in deformation files!')
         fb = path.basename(ff)
         vf = split('_',fb)
         #cdateh = split('-',vf[-2])[0]
@@ -107,9 +104,6 @@ if __name__ == '__main__':
         dtbin=int(cdtbin)
         cinfobin = '_dt'+cdtbin
         
-    if str(reskm) != creskm:
-        mjt.printEE('spatial scale (km) passed as argument does not match that found in deformation files!')
-    
     # Now that we know the total number of points we can allocate and fill arrays for divergence and shear    
     Zshr = np.zeros(nP)
     ZDiv = np.zeros(nP)
