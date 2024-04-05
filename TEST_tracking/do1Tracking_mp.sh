@@ -13,9 +13,11 @@ RESKM="${RESKM}km"
 fullStrResKM=""
 if [ "${LIST_RD_SS}" = "" ]; then
     fullStrResKM="${RESKM}"
+    strff="_${RESKM}" ; # string to `ls` the relevant files !!!
 else
     cr1=`echo ${LIST_RD_SS} | cut -d' ' -f1` ; # premiere resolution `rd_ss` !!!
     fullStrResKM="${cr1}-${RESKM}"
+    strff="-${RESKM}" ; # string to `ls` the relevant files !!!
 fi
 
 usFullRKM="_${fullStrResKM}"
@@ -24,8 +26,9 @@ echo
 echo " RESKM = ${RESKM}"
 echo " fullStrResKM = ${fullStrResKM}"
 echo " usFullRKM = ${usFullRKM}"
+echo " strff = ${strff}"
 echo
-
+#exit
 
 
 # 1/ populate the proper NC files to seed from:
@@ -71,17 +74,15 @@ for NEMO_EXP in ${LIST_NEMO_EXP}; do
         if [ "`echo ${SB} | cut -c1-1`" != "S" ]; then
             echo " ERROR: SB does not seem to get the batch string!"; exit
         fi
-        lfb=`\ls ${DIRIN_PREPARED_RGPS}/nc/PointsOfQuadsOfDEF_RGPS_${SB}_dt${DT_BINS_H}_199?*_199?*${RESKM}${XTRASFX}.nc`
+        lfb=`\ls ${DIRIN_PREPARED_RGPS}/nc/PointsOfQuadsOfDEF_RGPS_${SB}_dt${DT_BINS_H}_199?*_199?*${strff}${XTRASFX}.nc`
         nfb=`echo ${lfb} | wc -w`
         echo "      ==> batch is: ${SB}, the ${nfb} files to use:"        
         for fx in ${lfb}; do echo "   -- ${fx}"; done
         echo
         
         if [ "${LIST_RD_SS}" = "" ]; then
-            # -i FSI3 -m FMMM -s FSDG [-k KREC] [-e DEND]
             CMD="${EXE} -i ${FSI3IN} -m ${FNMM} -s ${fnc} -N ${NEMO_CONF} -R ${RESKM}" ; # with nc file for init seed...
             echo; echo " *** About to launch:"; echo "     ${CMD}"; echo
-            #exit;#lolo
             flog="tracking__${NEMO_EXP}`basename ${fnc} | sed -e s/"SELECTION_RGPS_"/"${NEMO_EXP}_"/g -e s/".nc"/""/g`"
             ${CMD} 1>./logs/${flog}.out 2>./logs/${flog}.err &
             ijob=$((ijob+1))
