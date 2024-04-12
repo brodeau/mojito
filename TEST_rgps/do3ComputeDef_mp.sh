@@ -140,6 +140,8 @@ fi ; # if [ "$1" != "2" ]
 
 wait
 
+ijob=0
+
 if [ "${LIST_RD_SS}" != "" ] && [ "${USE_S}" != "" ]; then
 
     for cbtch in ${list_btch}; do

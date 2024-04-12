@@ -36,8 +36,7 @@ def initialize( mode='model' ):
 
     lc_cancelShore      = True
     nc_MinDistFromLand  = 100. ; # how far from the nearest coast should our buoys be? [km]
-    if mode in ['rgps_map']:
-        nc_MinDistFromLand  = 50. ; # how far from the nearest coast should our buoys be? [km]
+    
     
     nc_forced_batch_length = 2 ; # enforce the length of a batch (each batch will have a maximum of `nc_forced_batch_length` records)
     nc_min_cnsctv = 2          ; # minimum number of consecutive buoy positions to store (>=2, because we need to do a d/dt)    
@@ -45,7 +44,10 @@ def initialize( mode='model' ):
     rc_dev_dt_Nmnl = 6*3600    ; # RGPS: max. allowed dev. from the nominal `dt0_RGPS` (~ 3 days) between 2 consecutive records of buoy [s]
     if mode in ['xlose']:
         rc_dev_dt_Nmnl = 24*3600 ; # max. allowed dev. from the nominal `dt0_RGPS` (~ 3 days) between 2 consecutive records of buoy [s]
-    
+    if mode in ['rgps_map']:
+        nc_MinDistFromLand  = 50. ; # how far from the nearest coast should our buoys be? [km]
+        rc_dev_dt_Nmnl = 24*3600  ; # lolo 2024 !
+        
     lc_drop_overlap = False ; # Because this is done in Quad generation...
     rc_Dtol_km = 5. # (if lc_drop_overlap) tolerance distance in km below which we cancel 1 of the 2 buoys! => for both `l_drop_tooclose` & `lc_drop_overlap`
     #               # Should be same as `rc_d_ss` for 10km as in "updateConfig4Scale()"
@@ -138,7 +140,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
     elif mode in ['rgps_map']:        
         rc_Qang_min =  20.  ; # minimum angle tolerable in a quadrangle [degree]
         rc_Qang_max = 160.
-        rc_dRatio_max = 0.9 ; # value that `max(h1/h2,h2/h1)-1` should not exceed! h1 being the "height" and "width" of the quadrangle
+        rc_dRatio_max = 1. ; # value that `max(h1/h2,h2/h1)-1` should not exceed! h1 being the "height" and "width" of the quadrangle
         #
     elif mode in ['xlose']:
         rc_Qang_min =  20.  ; # minimum angle tolerable in a quadrangle [degree]
@@ -178,8 +180,10 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             if mode in ['thorough','model']:            
                 rc_Qarea_min, rc_Qarea_max = 9.75*9.75, 10.25*10.25
             elif mode=='rgps_map':
-                rc_maxDevMeanAreaQuads = 5
-                rc_Qarea_min, rc_Qarea_max = 6.*6.,14.*14.
+                #rc_maxDevMeanAreaQuads = 5
+                rc_maxDevMeanAreaQuads = 10 # lolo 2024
+                #rc_Qarea_min, rc_Qarea_max = 6.*6.,14.*14.
+                rc_Qarea_min, rc_Qarea_max = 5*5, 15*15 ; # lolo 2024
             elif mode=='rgps_PX':
                 rc_maxDevMeanAreaQuads = 3
                 rc_Qarea_min, rc_Qarea_max = 7.*7.,13.*13.
