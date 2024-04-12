@@ -140,8 +140,7 @@ done
 
 wait
 
-echo "Boo!"
-
+ijob=0
 
 if [ "${LIST_RD_SS}" != "" ] && [ "${USE_S}" != "" ]; then
 
