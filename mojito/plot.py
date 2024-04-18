@@ -854,24 +854,27 @@ def ShowDefQuad( pX4, pY4, pF, cfig='deformation_map.png', cwhat='div', zoom=1,
 
 ############################
 def __AddColorBar__( field, pltH, pcm, pcn, fmin=0., fmax=1., df=None, paxes=[0.025, 0.85, 0.29, 0.018], cunit='???' ):
-        axCB = pltH.axes( paxes )        
-        if field=='div':
-            cxtnd = 'both'
-            if not df:
-                df = 0.025
-            else:
-                df = 2.*df
+    #
+    axCB = pltH.axes( paxes )
+    
+    if field=='div':
+        cxtnd = 'both'
+        if not df:
+            df = 0.025
         else:
-            cxtnd = 'max'
-            if not df: df = 0.01
-        vcbt = np.round(np.arange(fmin,fmax+df,df),3)
-        cb_labs = np.array( vcbt , dtype='U16')
-        cb_labs[(cb_labs=='0.0')]  = '0'
-        cb_labs[(cb_labs=='-0.0')] = '0'
-        clb = mpl.colorbar.ColorbarBase(ax=axCB, ticks=vcbt, cmap=pcm, norm=pcn, orientation='horizontal', extend=cxtnd )
-        clb.ax.set_xticklabels(cb_labs)
-        clb.set_label(cunit, **cfont_clbunit)
-        return 0
+            df = 2.*df
+    else:
+        cxtnd = 'max'
+        if not df: df = 0.01
+
+    vcbt = np.round(np.arange(fmin,fmax+df,df),3)
+    cb_labs = np.array( vcbt , dtype='U16')
+    cb_labs[(cb_labs=='0.0')]  = '0'
+    cb_labs[(cb_labs=='-0.0')] = '0'
+    clb = mpl.colorbar.ColorbarBase(ax=axCB, ticks=vcbt, cmap=pcm, norm=pcn, orientation='horizontal', extend=cxtnd )
+    clb.ax.set_xticklabels(cb_labs)
+    clb.set_label(cunit, **cfont_clbunit)
+    return 0
 
 
 def ShowDefQuadGeoArctic( pX4, pY4, pF, cfig='deformation_map.png', nmproj='CentralArctic', cwhat='div', zoom=1,
@@ -903,11 +906,11 @@ def ShowDefQuadGeoArctic( pX4, pY4, pF, cfig='deformation_map.png', nmproj='Cent
 
     # Colormap:
     if   cwhat=='shr':
-        cm = plt.cm.get_cmap('plasma_r')
+        cm = plt.cm.get_cmap('viridis')
     elif   cwhat=='tot':
         #cm = plt.cm.get_cmap('inferno')
         #cm = plt.cm.get_cmap('cividis')
-        cm = plt.cm.get_cmap('viridis')
+        cm = plt.cm.get_cmap('magma')
     elif   cwhat=='UMc':
         cm = plt.cm.get_cmap('plasma')
     else:
