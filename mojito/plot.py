@@ -1435,9 +1435,15 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
         axh.set_ylim(0,nPP-1)
             
         plt.yticks( np.arange(nPP-1)+0.5 )
-        axh.set_yticklabels([str(vorig[2]),str(vorig[1])], **cfont_xlabel)
+        #
+        cabv = str(vorig[1])
+        cblw = str(vorig[2])
+        cabv = str.replace(cabv,'SI3-','')
+        cblw = str.replace(cblw,'SI3-','')
+        
+        axh.set_yticklabels([cblw,cabv], **cfont_xlabel)
         if l_comp4:
-            axh.set_yticklabels([str(vorig[3]),str(vorig[2]),str(vorig[1])], **cfont_xlabel)
+            axh.set_yticklabels([cblw,cabv,str(vorig[1])], **cfont_xlabel)
             
         plt.pcolormesh( vx, vy[:], XHVMLR[::-1], cmap=cm, norm=cn );#, edgecolors='k')
     
