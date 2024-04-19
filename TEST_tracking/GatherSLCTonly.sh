@@ -25,16 +25,17 @@ fi
 if [ "$1" = "all" ]; then
     csf="_${RESKM}km"
     if [ "${LIST_RD_SS}" != "" ]; then
-        cr1=`echo ${LIST_RD_SS} | cut -d' ' -f1` ; # premiere resolution `rd_ss` !!!
+        cr1=`echo ${LIST_RD_SS} | cut -d' ' -f5` ; # 5eme resolution `rd_ss` !!!
         csf="_${cr1}-${RESKM}km"
     fi
 
     # Populating the batches available:
-    listQ=`\ls msh/Q-mesh_RGPS_S???_dt${DT_BINS_H}_199[67]????t0_199[67]????${csf}.npz`
-    #echo "${listQ}"
+    NEMO_EXP=`echo ${LIST_NEMO_EXP} | cut -d' ' -f1`
+    listD=`\ls ./npz/DEFORMATIONS_NEMO-SI3_${NEMO_CONF}_${NEMO_EXP}_S???_dt${DT_BINS_H}${csf}.npz`   
+    #echo "${listD}"; exit
     list_btch=""
-    for ff in ${listQ}; do
-        list_btch+="`echo ${ff} | cut -d'_' -f3` "
+    for ff in ${listD}; do
+        list_btch+="`echo ${ff} | cut -d'_' -f5` "
     done
 
 else
@@ -44,6 +45,8 @@ fi
 
 
 echo ; echo ${list_btch}; echo
+#exit
+
 
 #MAX_T_DEV=7200 ; # 2 hours
 MAX_T_DEV=$((DT_BINS_H*3600)) ; # like RGPS !!!
