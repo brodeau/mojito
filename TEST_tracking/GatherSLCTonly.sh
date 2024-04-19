@@ -16,13 +16,14 @@ fi
 
 
 
-if [ "$1" = "" ]; then
-    echo "USASGE: ${0} <batch number to gather/all>"
+if [ "$2" = "" ]; then
+    echo "USASGE: ${0} <NEMO_EXP> <batch number to gather/all>"
     exit
 fi
 
+NEMO_EXP="$1"
 
-if [ "$1" = "all" ]; then
+if [ "$2" = "all" ]; then
     csf="_${RESKM}km"
     if [ "${LIST_RD_SS}" != "" ]; then
         cr1=`echo ${LIST_RD_SS} | cut -d' ' -f5` ; # 5eme resolution `rd_ss` !!!
@@ -30,8 +31,8 @@ if [ "$1" = "all" ]; then
     fi
 
     # Populating the batches available:
-    NEMO_EXP=`echo ${LIST_NEMO_EXP} | cut -d' ' -f1`
-    listD=`\ls ./npz/DEFORMATIONS_NEMO-SI3_${NEMO_CONF}_${NEMO_EXP}_S???_dt${DT_BINS_H}${csf}.npz`   
+    #NEMO_EXP=`echo ${LIST_NEMO_EXP} | cut -d' ' -f1`
+    listD=`\ls ./npz/DEFORMATIONS_NEMO-SI3_${NEMO_CONF}_${NEMO_EXP}_S???_dt${DT_BINS_H}${csf}.npz`
     #echo "${listD}"; exit
     list_btch=""
     for ff in ${listD}; do
@@ -40,7 +41,7 @@ if [ "$1" = "all" ]; then
 
 else
 
-    list_btch=${1}
+    list_btch=${2}
 fi
 
 
@@ -59,33 +60,32 @@ ijob=0
 
 
 
-    for NEMO_EXP in ${LIST_NEMO_EXP}; do
-        echo; echo
+#for NEMO_EXP in ${LIST_NEMO_EXP}; do
+echo; echo
 
-        for cbtch in ${list_btch}; do
-
-
-
-            CMD="${EXE2} ./npz ${cbtch} dt${DT_BINS_H} ${RESKM} NEMO-SI3_${NEMO_CONF}_${NEMO_EXP}"
-
-            flog="gatherSlctBatch_${cbtch}_dt${DT_BINS_H}_${RESKM}"
-
-            echo "  ==> ${CMD}"; echo
-
-            ${CMD} 1>logs/${flog}.out 2>logs/${flog}.err &
-            echo; echo
-            ijob=$((ijob+1))
-            if [ $((ijob%NJPAR)) -eq 0 ]; then
-                echo "Waiting! (ijob = ${ijob})...."
-                wait; echo; echo
-            fi
-
-        done
+for cbtch in ${list_btch}; do
 
 
 
+    CMD="${EXE2} ./npz ${cbtch} dt${DT_BINS_H} ${RESKM} NEMO-SI3_${NEMO_CONF}_${NEMO_EXP}"
+
+    flog="gatherSlctBatch_${cbtch}_dt${DT_BINS_H}_${RESKM}"
+
+    echo "  ==> ${CMD}"; echo
+
+    ${CMD} 1>logs/${flog}.out 2>logs/${flog}.err &
+    echo; echo
+    ijob=$((ijob+1))
+    if [ $((ijob%NJPAR)) -eq 0 ]; then
+        echo "Waiting! (ijob = ${ijob})...."
+        wait; echo; echo
+    fi
+
+done
 
 
-    done
-    wait
 
+
+
+#done
+wait
