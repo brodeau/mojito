@@ -49,7 +49,7 @@ msPoints = 2  ; # size  of markers for points aka vertices...
 clPoints = 'w' ; # color   "                  "
 clPNames = 'w' ; # color for city/point annotations
 
-vorig  = [ 'RGPS',   'SI3-BBM',  'SI3-aEVP',  'unknown1', 'unknown2' ]
+vorig  = [ 'RGPS',   'SI3-BBM',  'SI3-default',  'unknown1', 'unknown2' ]
 vcolor = [ col_obs, col_blu, col_red, col_ylw, 'g' ]
 vlstyl = [   '-'  ,   '-'  ,   '-'  ,  '--',   '-' ]
 vlwdth = [ 11  ,   7    ,    7   ,    5   ,  5  ]
@@ -1142,12 +1142,13 @@ def _linear_fit_loglog_( px, py,  pbins_bnd=[], from_prcntl=None, to_prcntl=None
 
 
 
-def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', reskm=10,
+def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', reskm=10, pfigsize=(10.,10.), paxes=[], 
                title=None, period=None, origin=None, lShowSlope=False, lAddHovm=False, mode='rgps',
                ltalk=True,
                ppdf2=[], Np2=None, origin2=None,
                ppdf3=[], Np3=None, origin3=None,
-               ppdf4=[], Np4=None, origin4=None ):
+               ppdf4=[], Np4=None, origin4=None,
+               plinew=[], plinec=[], plinem=[], plinems=[] ):
     '''
       * pbinb: vector of the bounds of the bins (x-axis), size = nB+1
       * pbinc: vector of the center of the bins (x-axis), size = nB
@@ -1223,7 +1224,9 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
     ki = FigInitStyle( fntzoom=4. )
 
 
-    zfs = (10.,10.)
+    #zz  = np.array(pfigsize)
+    #zfs = (zz[0],zz[1])
+    zfs = pfigsize
     zx0, zex = 0.13, 0.85
     zdy, zey, y_ttl = 0, 0.83, 0.95
     if lAddHovm:
@@ -1233,7 +1236,11 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
         cxlabs_hm = ['', '', '', '']
     
     fig = plt.figure( num = 1, figsize=zfs, dpi=None )
-    ax = plt.axes([zx0, 0.105+zdy, zex, zey])
+
+    if len(paxes) == 4:
+        ax = plt.axes(paxes)
+    else:
+        ax = plt.axes([zx0, 0.105+zdy, zex, zey])
 
     if lmask_tiny:
         ppdf1[np.where(ppdf1<rycut_tiny)] = -9999.
@@ -1267,10 +1274,28 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
         clab += ' (s='+str(round(vA[jo],2))+')'
     #
     
-    
+    # Overiding if needed:
+    vlinecolor = vcolor
+    vlinewidth = vlwdth
+    vlinemarkr = vmrk
+    vlinemarkrs = vmrksz
+    if len(plinew) > 0:
+        vlinewidth = np.array(plinew)
+    if len(plinec) > 0:
+        vlinecolor = np.array(plinec)
+    if len(plinem) > 0:
+        vlinemarkr = np.array(plinem)
+    if len(plinems) > 0:
+        vlinemarkrs = np.array(plinems)
+
+    print('LOLO: vlinewidth =',vlinewidth)
+    print('LOLO: vlinecolor =',vlinecolor)
+    print('LOLO: vlinemarkr =',vlinemarkr)
+    print('LOLO: vlinemarkr =',vlinemarkrs)
+    #exit(0)    
     #
-    plt.loglog(pbinc[:], ppdf1[:], vmrk[jo], markersize=vmrksz[jo], linestyle=vlstyl[jo],
-               linewidth=vlwdth[jo], fillstyle=vmrkfs[jo], color=vcolor[jo], label=clab, zorder=5)
+    plt.loglog(pbinc[:], ppdf1[:], vlinemarkr[jo], markersize=vlinemarkrs[jo], linestyle=vlstyl[jo],
+               linewidth=vlinewidth[jo], fillstyle=vmrkfs[jo], color=vlinecolor[jo], label=clab, zorder=5)
 
 
     if l_comp2:
@@ -1285,8 +1310,8 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
             ppdf2 = np.ma.masked_where( ppdf2<rycut_tiny, ppdf2 )
         ppdf2 = CleanTailPDF( pbinc, ppdf2 )
         #
-        plt.loglog(pbinc[:], ppdf2[:], vmrk[jo], markersize=vmrksz[jo], linestyle=vlstyl[jo],
-                   linewidth=vlwdth[jo], fillstyle=vmrkfs[jo], color=vcolor[jo], label=vorig[jo], zorder=10)
+        plt.loglog(pbinc[:], ppdf2[:], vlinemarkr[jo], markersize=vlinemarkrs[jo], linestyle=vlstyl[jo],
+                   linewidth=vlinewidth[jo], fillstyle=vmrkfs[jo], color=vlinecolor[jo], label=vorig[jo], zorder=10)
         if lShowSlope:
             #[vA[jo],vB[jo]], jperc = _linear_fit_loglog_(pbinc, ppdf2,  pbins_bnd=pbinb, from_prcntl=zfrom_perc)            
             [vA[jo],vB[jo]] = _linear_fit_loglog_(pbinc[idxK], ppdf2[idxK])
@@ -1303,8 +1328,8 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
             ppdf3 = np.ma.masked_where( ppdf3<rycut_tiny, ppdf3 )
         ppdf3 = CleanTailPDF( pbinc, ppdf3 )
         #
-        plt.loglog(pbinc[:], ppdf3[:], vmrk[jo], markersize=vmrksz[jo], linestyle=vlstyl[jo],
-                   linewidth=vlwdth[jo], fillstyle=vmrkfs[jo], color=vcolor[jo], label=vorig[jo], zorder=10)
+        plt.loglog(pbinc[:], ppdf3[:], vlinemarkr[jo], markersize=vlinemarkrs[jo], linestyle=vlstyl[jo],
+                   linewidth=vlinewidth[jo], fillstyle=vmrkfs[jo], color=vlinecolor[jo], label=vorig[jo], zorder=10)
         if lShowSlope:
             #[vA[jo],vB[jo]], jperc = _linear_fit_loglog_(pbinc, ppdf3,  pbins_bnd=pbinb, from_prcntl=zfrom_perc)
             [vA[jo],vB[jo]] = _linear_fit_loglog_(pbinc[idxK], ppdf3[idxK])
@@ -1321,8 +1346,8 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
             ppdf4 = np.ma.masked_where( ppdf4<rycut_tiny, ppdf4 )
         ppdf4 = CleanTailPDF( pbinc, ppdf4 )
         #
-        plt.loglog(pbinc[:], ppdf4[:], vmrk[jo], markersize=vmrksz[jo], linestyle=vlstyl[jo],
-                   linewidth=vlwdth[jo], fillstyle=vmrkfs[jo], color=vcolor[jo], label=vorig[jo], zorder=10)
+        plt.loglog(pbinc[:], ppdf4[:], vlinemarkr[jo], markersize=vlinemarkrs[jo], linestyle=vlstyl[jo],
+                   linewidth=vlinewidth[jo], fillstyle=vmrkfs[jo], color=vlinecolor[jo], label=vorig[jo], zorder=10)
         if lShowSlope:
             #[vA[jo],vB[jo]], jperc = _linear_fit_loglog_(pbinc, ppdf4,  pbins_bnd=pbinb, from_prcntl=zfrom_perc)
             [vA[jo],vB[jo]] = _linear_fit_loglog_(pbinc[idxK], ppdf4[idxK])
@@ -1480,8 +1505,10 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
     return 0
 
 
-
-
+#vlwdth
+#vcolor
+#vmrk
+#vmrksz
 
 
 def HovmlrPDF( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', reskm=10,
