@@ -1144,7 +1144,7 @@ def _linear_fit_loglog_( px, py,  pbins_bnd=[], from_prcntl=None, to_prcntl=None
 
 def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', reskm=10, pfigsize=(10.,10.), paxes=[], 
                title=None, period=None, origin=None, lShowSlope=False, lAddHovm=False, mode='rgps',
-               ltalk=True,
+               ltalk=True, letter=None,
                ppdf2=[], Np2=None, origin2=None,
                ppdf3=[], Np3=None, origin3=None,
                ppdf4=[], Np4=None, origin4=None,
@@ -1238,6 +1238,7 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
     fig = plt.figure( num = 1, figsize=zfs, dpi=None )
 
     if len(paxes) == 4:
+        y_ttl = 0.92
         ax = plt.axes(paxes)
     else:
         ax = plt.axes([zx0, 0.105+zdy, zex, zey])
@@ -1287,11 +1288,10 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
         vlinemarkr = np.array(plinem)
     if len(plinems) > 0:
         vlinemarkrs = np.array(plinems)
-
-    print('LOLO: vlinewidth =',vlinewidth)
-    print('LOLO: vlinecolor =',vlinecolor)
-    print('LOLO: vlinemarkr =',vlinemarkr)
-    print('LOLO: vlinemarkr =',vlinemarkrs)
+    #print('LOLO: vlinewidth =',vlinewidth)
+    #print('LOLO: vlinecolor =',vlinecolor)
+    #print('LOLO: vlinemarkr =',vlinemarkr)
+    #print('LOLO: vlinemarkr =',vlinemarkrs)
     #exit(0)    
     #
     plt.loglog(pbinc[:], ppdf1[:], vlinemarkr[jo], markersize=vlinemarkrs[jo], linestyle=vlstyl[jo],
@@ -1497,6 +1497,13 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
             vna.append(cc)
         clb.ax.set_xticklabels(vna, **cfont_xlabel)
         
+
+    if letter:
+        from climporn import fig_style_mov as fsm
+        #kk = fsm( fontR, clr_top=fa.color_top, clr_top_cb=fa.color_top_cb )
+        kk = fsm( 2.438 )
+        ax.annotate(letter+')', xy=(0.025, 0.93), xycoords='figure fraction', **fsm.cfont_letter )
+    #lulu
         
     plt.savefig(cfig, dpi=100, orientation='portrait', transparent=False)
     plt.close(1)
