@@ -310,6 +310,7 @@ def Tri2Quad( pTRIAs, anglRtri=(15.,115.), ratioD=0.5, anglR=(65.,120.), areaR=(
         # What is an acceptable area range for a triangle (to become part of a  areaR[0] <quadrangle <areaR[1])
         #   => let's be tolerant: `> areaR[0]/3` & `< areaR[1]/1.4` 
         if not lTisOK(vangles, pArea=rarea, anglR=anglRtri, areaR=(areaR[0]/3.,areaR[1]/1.4)):
+            ### LOLO RELEASE: use: areaR=(areaR[0]*0.32653,areaR[1]*0.59259) !!! => +- 25 % !
             if ivb>1: print('       => disregarding this triangle!!! (because of extreme angles or area)')
             idxTdead.append(jT) ; # Cancel this triangle
 
