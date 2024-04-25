@@ -1272,7 +1272,7 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
         #
         print('LOLO: xprc1, xprc2 =', xprc1, xprc2)
         idxK = np.where( (pbinc>=xprc1) & (pbinc<=xprc2) )
-        clab += ' (s='+str(round(vA[jo],2))+')'
+        clab += ' (s='+str(round(vA[jo],2))+')' ; #lulu
     #
     
     # Overiding if needed:
@@ -1490,6 +1490,7 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
         axh2 = plt.axes([0.2, 0.07, 0.72, 0.015])
         clb = mpl.colorbar.ColorbarBase(ticks=vtcks, ax=axh2, cmap=cm, norm=cn, orientation='horizontal', extend='both')
         clb.set_label('Log deviation from RGPS PDF', **cfont_xlabel)
+        #clb.set_label('Log deviation from "Material" PDF', **cfont_xlabel) ; #lulu
         vna = []
         for zc in vtcks:
             cc = str(zc)
