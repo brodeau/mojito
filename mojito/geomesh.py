@@ -147,7 +147,6 @@ def lQisOK( pAngles, ratio, pArea=None, ratioD=0.5, anglR=(65.,120.), areaR=(0.,
     ###                  =>  >= 1 !!! (a square would give 1)
     ###
     '''
-    #print('LOLO [lQisOK]: A, A_min, A_max, A_ideal =',int(pArea), int(areaR[0]), int(areaR[1]), int(areaIdeal), end=' ')
     rscore = -1.
     lOK = ( pArea>0. )
     if lOK:
@@ -308,9 +307,8 @@ def Tri2Quad( pTRIAs, anglRtri=(15.,115.), ratioD=0.5, anglR=(65.,120.), areaR=(
             print(' **************************************************************')
 
         # What is an acceptable area range for a triangle (to become part of a  areaR[0] <quadrangle <areaR[1])
-        #   => let's be tolerant: `> areaR[0]/3` & `< areaR[1]/1.4` 
-        if not lTisOK(vangles, pArea=rarea, anglR=anglRtri, areaR=(areaR[0]/3.,areaR[1]/1.4)):
-            ### LOLO RELEASE: use: areaR=(areaR[0]*0.32653,areaR[1]*0.59259) !!! => +- 25 % of the nominal targeted Quad area (with +-12.5% as tolerance on quad size!)!
+        if not lTisOK(vangles, pArea=rarea, anglR=anglRtri, areaR=(areaR[0]*0.32653,areaR[1]*0.59259)):
+            ### => +- 25 % of the nominal targeted Quad area (with +-12.5% as tolerance on quad size!)!
             if ivb>1: print('       => disregarding this triangle!!! (because of extreme angles or area)')
             idxTdead.append(jT) ; # Cancel this triangle
 

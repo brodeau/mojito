@@ -20,7 +20,7 @@ def initialize( mode='model' ):
     import numpy as np
     from os import environ
     #    
-    global rc_day2sec, nc_min_buoys_in_batch, nc_forced_batch_length, nc_min_cnsctv, rc_dev_dt_Nmnl, nc_min_buoys_in_batch
+    global rc_day2sec, nc_min_buoys_in_batch, nc_forced_batch_length, nc_min_cnsctv, rc_dev_dt_Nmnl, nc_min_buoys_in_batch, rc_t_dev_cancel
     global data_dir
     global lc_drop_overlap, rc_Dtol_km
     global rc_Tang_min, rc_Tang_max
@@ -57,6 +57,15 @@ def initialize( mode='model' ):
     # Selection of appropriate quadrangles:
     rc_Tang_min =   5. ; # minimum angle tolerable in a triangle [degree]
     rc_Tang_max = 160. ; # maximum angle tolerable in a triangle [degree]
+
+
+    # Only for RGPS data:
+    # *******************
+    # When not at the nominal scale, we can adapt `rc_t_dev_cancel` to the scale we are dealing with:
+    #    a quadrangle can involve points that are too distant from one another in terms of time
+    #    => we disregard any quadrangles which standard deviation of the time of the 4 positions
+    #       excess `t_dev_cancel` seconds !    
+    rc_t_dev_cancel = 60
     
 
     data_dir = environ.get('DATA_DIR')
@@ -82,7 +91,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
     #
     global ivc_KnownScales, rc_d_ss, rcFracOverlapOK
     global rc_Qang_min, rc_Qang_max, rc_dRatio_max
-    global rc_Qarea_min, rc_Qarea_max, rc_maxDevMeanAreaQuads, rc_t_dev_cancel
+    global rc_Qarea_min, rc_Qarea_max, rc_maxDevMeanAreaQuads
     global rc_MinDef, rc_MaxDef
     global rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig
     global lc_StrictPDF, rc_def_min_pdf, rc_def_max_pdf
@@ -129,9 +138,6 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
         rc_Qang_max = 140.
         rc_dRatio_max = 0.5 ; # value that `max(h1/h2,h2/h1)-1` should not exceed! h1 being the "height" and "width" of the quadrangle
         #
-        if irk in [640]:
-            rc_Qang_min =  20. ; # minimum angle tolerable in a quadrangle [degree]
-        #
     elif mode in ['rgps_PX']:        
         rc_Qang_min =  30.  ; # minimum angle tolerable in a quadrangle [degree]
         rc_Qang_max = 150.
@@ -146,140 +152,65 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
         rc_Qang_min =  20.  ; # minimum angle tolerable in a quadrangle [degree]
         rc_Qang_max = 160.  ; # maximum angle tolerable in a quadrangle [degree]
         rc_dRatio_max = 1. ; # value that `max(h1/h2,h2/h1)-1` should not exceed! h1 being the "height" and "width" of the quadrangle
-
-
-
-
-
-
-
-
     
     if mode=='rgps_map' and irk>10:
         print('ERROR [updateConfig4Scale]: "mode=rgps_map" is only meant to be used at 10km !!!')
         exit(0)
 
+    
+    rc_Qarea_min, rc_Qarea_max = (res_km*(1.-0.125))**2, (res_km*(1.+0.125))**2
 
-    if mode=='idealized':
+    from math import log2
+    zdA_exp = 2.2
+    zxp = int(log2(res_km/10.))
+    rc_maxDevMeanAreaQuads = round( zdA_exp**zxp, 1 )
+    print(' *** [updateConfig4Scale](): `rc_maxDevMeanAreaQuads` =', rc_maxDevMeanAreaQuads, 'km^2')
 
-        print(' #### IDEALIZED ####')
-        
-        rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig =  0.12, 0.12, 1.2, 0.01
-        rc_def_max_pdf =  2.
 
-
-        
+    # 10 km:
+    if irk==10:
+        rc_d_ss = 5.5
+        rcFracOverlapOK = 1.e-9
+        rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig =  0.12, 0.12, 0.12, 0.01
+        #
+    # 20 km:
+    elif irk==20:
+        rc_d_ss = 15.
+        rcFracOverlapOK = 1.e-9
+        rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 1.e-1, 1.e-1, 1.e-1, 0.02
+        #
+    # 40 km:
+    elif irk==40:
+        rc_d_ss = 34.5
+        rcFracOverlapOK = 0.05
+        rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 0.5e-1, 0.5e-1, 0.5e-1, 0.01
+        #
+    # 80 km:        
+    elif irk==80:
+        rc_d_ss = 74.75
+        rcFracOverlapOK = 0.05 ; #old
+        rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 1.e-1, 1.e-1, 1.e-1, 0.025
+        #
+    # 160 km:
+    elif irk==160:
+        rc_d_ss = 156.
+        rcFracOverlapOK = 0.15
+        rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 7.5e-2, 7.5e-2, 7.5e-2, 0.02
+        #
+    # 320 km:
+    elif irk==320:
+        rc_d_ss = 315.6
+        rcFracOverlapOK = 0.2
+        rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 5.e-2, 5.e-2, 5.e-2, 0.01
+        #
+    # 640 km:
+    elif irk==640:
+        rc_d_ss = 636.
+        rcFracOverlapOK = 0.3
+        rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 2.5e-2, 2.5e-2, 2.5e-2, 0.01
+        #
     else:
-
-        
-        if irk==10:
-            rc_d_ss = 5.5
-            rcFracOverlapOK = 1.e-9
-            rc_maxDevMeanAreaQuads = 2        
-            rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig =  0.12, 0.12, 0.12, 0.01
-            if mode in ['thorough','model']:            
-                rc_Qarea_min, rc_Qarea_max = 9.75*9.75, 10.25*10.25
-            elif mode=='rgps_map':
-                #rc_maxDevMeanAreaQuads = 5
-                rc_maxDevMeanAreaQuads = 10 # lolo 2024
-                #rc_Qarea_min, rc_Qarea_max = 6.*6.,14.*14.
-                rc_Qarea_min, rc_Qarea_max = 5*5, 15*15 ; # lolo 2024
-            elif mode=='rgps_PX':
-                rc_maxDevMeanAreaQuads = 3
-                rc_Qarea_min, rc_Qarea_max = 7.*7.,13.*13.
-            elif mode=='xlose':
-                rc_maxDevMeanAreaQuads = 10
-                rc_Qarea_min, rc_Qarea_max = 5*5, 15*15
-            else:
-                rc_Qarea_min, rc_Qarea_max = 8.*8., 12.*12.
-            #
-        elif irk==20:
-            rc_d_ss = 15.
-            rcFracOverlapOK = 1.e-9
-            rc_maxDevMeanAreaQuads = 4
-            rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 1.e-1, 1.e-1, 1.e-1, 0.02
-            if mode=='model':
-                rc_Qarea_min, rc_Qarea_max = 19.5*19.5, 20.5*20.5
-            else:
-                rc_Qarea_min, rc_Qarea_max = 18.*18., 22.*22.
-            #
-        elif irk==40:
-            rc_d_ss = 34.5
-            rcFracOverlapOK = 0.05
-            rc_maxDevMeanAreaQuads = 8
-            rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 0.5e-1, 0.5e-1, 0.5e-1, 0.01
-            if mode=='model':            
-                #rc_Qarea_min, rc_Qarea_max = 39.5*39.5, 40.5*40.5
-                rc_Qarea_min, rc_Qarea_max = 39.*39., 41.*41.
-            else:
-                rc_Qarea_min, rc_Qarea_max = 35*35, 45*45
-            #
-        elif irk==80:
-            rc_d_ss = 74.75
-            rcFracOverlapOK = 0.05 ; #old
-            rc_maxDevMeanAreaQuads = 16
-            rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 1.e-1, 1.e-1, 1.e-1, 0.025
-            if mode=='model':            
-                rc_Qarea_min, rc_Qarea_max = 78.*78., 82.*82.
-            else:
-                rc_Qarea_min, rc_Qarea_max = 70*70, 90*90
-            #
-        elif irk==160:
-            rc_d_ss = 156.
-            #rcFracOverlapOK = 0.1 ;# old
-            rcFracOverlapOK = 0.15 ;# 2024?
-            #rcFracOverlapOK = 0.2 ;# 2024?
-            rc_maxDevMeanAreaQuads = 32
-            rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 7.5e-2, 7.5e-2, 7.5e-2, 0.02
-            if mode=='model':            
-                rc_Qarea_min, rc_Qarea_max = 156*156, 164*164
-            else:
-                rc_Qarea_min, rc_Qarea_max = 140*140, 180*180
-            #
-        elif irk==320:
-            rc_d_ss = 315.6
-            rcFracOverlapOK = 0.2; #best 2024 RGPS
-            rc_maxDevMeanAreaQuads = 64
-            rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 5.e-2, 5.e-2, 5.e-2, 0.01
-            if mode=='model':
-                rc_Qarea_min, rc_Qarea_max =  312*312, 328*328
-            else:
-                rc_Qarea_min, rc_Qarea_max =  280*280, 360*360            
-            #
-        elif irk==640:
-            rc_d_ss = 636.
-            rcFracOverlapOK = 0.3 ; #??? 2024
-            #rcFracOverlapOK = 0.5 ; #??? best?
-            rc_maxDevMeanAreaQuads = 128
-            rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 2.5e-2, 2.5e-2, 2.5e-2, 0.01
-            if mode=='model':
-                rc_Qarea_min, rc_Qarea_max =  624*624, 656*656
-            else:
-                rc_Qarea_min, rc_Qarea_max =  480*480, 800*800
-            #bricolage:
-            if mode in ['rgps_track']:
-                rc_MaxDef = 0.026
-            #
-        else:
-            print('ERROR [updateConfig4Scale()]: scale "'+str(irk)+' km" is unknown!'); sys.exit(0)
-
-
-            
-        
-    if mode in ['rgps','rgps_track']:
-        from math import log2
-        # scales = np.array([2**i * 10 for i in range(7)])
-        # i      = np.array([ log2(rr/10) for rr in scales ])
-        zdA_exp = 2.2
-        zxp = int(log2(irk/10))
-        zdA_tol = round( zdA_exp**zxp, 1 )
-        rc_maxDevMeanAreaQuads = zdA_tol ; # this is lose
-        print(' *** [updateConfig4Scale](): `rc_maxDevMeanAreaQuads` =', rc_maxDevMeanAreaQuads, 'km^2')
-        zrk = float(irk)
-        if irk==10:
-            zrk = 10.25
-        ilw, iuw = zrk-zdA_tol , zrk+zdA_tol        
-        rc_Qarea_min, rc_Qarea_max = ilw*ilw, iuw*iuw
+        print('ERROR [updateConfig4Scale()]: scale "'+str(irk)+' km" is unknown!'); sys.exit(0)
 
     
     if ltalk: print(' *** [updateConfig4Scale](): upper and lower bound for scale "'+str(res_km)+' km":', np.sqrt([rc_Qarea_min, rc_Qarea_max]))
@@ -289,32 +220,5 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
 
     #############################
 
-    # Only for RGPS data:
-    # *******************
-    # When not at the nominal scale, we can adapt `rc_t_dev_cancel` to the scale we are dealing with:
-    #    a quadrangle can involve points that are too distant from one another in terms of time
-    #    => we disregard any quadrangles which standard deviation of the time of the 4 positions
-    #       excess `t_dev_cancel` seconds !
-    
-    rc_t_dev_cancel = 60
-
-    if mode in ['rgps','rgps_track','rgps_map']:
-        if   res_km>=15. and res_km<35.:
-            rc_t_dev_cancel =  300
-        elif   res_km>=35. and res_km<45.:
-            rc_t_dev_cancel =  600
-        elif   res_km>=70. and res_km<150.:
-            rc_t_dev_cancel =  1800
-        elif res_km>=150. and res_km<300.:
-            rc_t_dev_cancel =  3*3600
-        elif res_km>=300. and res_km<600.:
-            #rc_t_dev_cancel =  6*3600
-            rc_t_dev_cancel =  18*3600 ; #ok!
-        elif res_km>=600.:
-            rc_t_dev_cancel = 12*3600 ; #???
-            #rc_t_dev_cancel = 24*3600 ; #ok...
-                
-    if rc_t_dev_cancel > 60:
-        if ltalk: print('\n *** `rc_t_dev_cancel` updated to ',rc_t_dev_cancel/3600,'hours!')
 
     return 0
