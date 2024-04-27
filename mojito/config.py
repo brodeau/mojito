@@ -157,16 +157,14 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
         print('ERROR [updateConfig4Scale]: "mode=rgps_map" is only meant to be used at 10km !!!')
         exit(0)
 
+
+    # +- tolerance in [km] on the MEAN scale of quadrangles in a batch:
+    ztpc = 0.125 ; # +- 12.5%
     
-    rc_Qarea_min, rc_Qarea_max = (res_km*(1.-0.125))**2, (res_km*(1.+0.125))**2
-
-    from math import log2
-    zdA_exp = 2.2
-    zxp = int(log2(res_km/10.))
-    zdA_tol = round( zdA_exp**zxp, 1 )
+    zdA_tol = res_km*ztpc
     rc_maxDevMeanAreaQuads = zdA_tol
-    print(' *** [updateConfig4Scale](): `rc_maxDevMeanAreaQuads` =', rc_maxDevMeanAreaQuads, 'km^2')
-
+        
+    rc_Qarea_min , rc_Qarea_max = (res_km - zdA_tol)**2 , (res_km + zdA_tol)**2
 
     # 10 km:
     if irk==10:
@@ -212,12 +210,12 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
         #
     else:
         print('ERROR [updateConfig4Scale()]: scale "'+str(irk)+' km" is unknown!'); sys.exit(0)
-
     
-    if ltalk: print(' *** [updateConfig4Scale](): upper and lower bound for scale "'+str(res_km)+' km":', np.sqrt([rc_Qarea_min, rc_Qarea_max]))
+
     if ltalk:
+        print(' *** [updateConfig4Scale](): `rc_maxDevMeanAreaQuads` =', rc_maxDevMeanAreaQuads, 'km')
+        print(' *** [updateConfig4Scale](): upper and lower bound for scale "'+str(res_km)+' km":', np.sqrt([rc_Qarea_min, rc_Qarea_max]))
         print('              => rc_Qarea_min, Qarea_Nom, rc_Qarea_max =',rc_Qarea_min, res_km*res_km, rc_Qarea_max,'km^2')
-        if mode in ['rgps','rgps_track']: print('                                   (+-',zdA_tol,'km)')
 
     #############################
 
