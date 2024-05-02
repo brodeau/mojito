@@ -2,7 +2,7 @@
 
 YEAR="1997"
 
-MOJITO_DIR="${HOME}/DEV/mojito"
+MOJITO_DIR="${HOME}/DEV/mojito_1.1"
 
 DT_BINS_H=12  ; # width of a bin for time sampling [hours] 
 DATE1="${YEAR}0101"
@@ -16,15 +16,15 @@ MODE='rgps'
 DEF_EXPORT=''
 export USE_S='' ; # tells `gatherDeformation` that we need to use the 'SLCT' deformation files...
 
-export NEMO_CONF="NANUK4"
+export NEMO_CONF="NANUK4" ; # used to plot deformations...
 
 host=`hostname | cut -d '.' -f2`
 case ${host} in
     #
     "frazilo")
-        export DATA_DIR="/data"
+        export DATA_DIR="/data/${USER}"
         #
-        NJPAR=30
+        export NJPAR=26
         #
         DATE1="19961215" ; DATE2="${YEAR}0420"
         #
@@ -33,7 +33,7 @@ case ${host} in
         #
         # 10km:
         #RESKM=10; LIST_RD_SS="5 6 7 8" ; USE_S="S"
-        ###RESKM=10 ; USE_S=""
+        RESKM=10 ; USE_S=""
         #
         # 20km:
         #RESKM=20 ; LIST_RD_SS="13 15 17" ; USE_S="S"
@@ -45,7 +45,7 @@ case ${host} in
         #RESKM=80 ; LIST_RD_SS="66 69 72  75  78 81 84 87" ; USE_S="S"
         #
         # 160km:
-        RESKM=160 ; LIST_RD_SS="135 140 144 148 152 154  155  156 158 160" ; USE_S="S"
+        #RESKM=160 ; LIST_RD_SS="135 140 144 148 152 154  155  156 158 160" ; USE_S="S"
         #
         # 320km:
         ##DT_BINS_H=72 ;  RESKM=320; LIST_RD_SS="290 295 300 305 310 313  315  317 320 325 330 335 340"; export USE_S="S"

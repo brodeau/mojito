@@ -13,7 +13,7 @@ elif [ "$1" = "1" ]; then
 
 elif [ "$1" = "2" ]; then
     rm -rf ./figs/quadgener
-    rm -f npz/[TQ]-mesh_*.npz logs/genquads_*
+    rm -f msh/[TQ]-mesh_*.npz logs/genquads_*
     rm -f ./nc/*_postQG.nc
 
 elif [ "$1" = "3" ]; then
