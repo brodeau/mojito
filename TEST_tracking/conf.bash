@@ -14,9 +14,14 @@ export SI3DATE2="19970420"
 
 XTRA_SFX_SI3=""
 
+# IMPORTANT:
 ISEED_BASE='selection' ; # 'selection' or 'quads' or 'defs' => will seed based on one or the other
+# * "selection": seed RGPS buoys used in `../TEST_rgps`
+# * "quads": seed only RGPS buoys that define quads in `../TEST_rgps`
+# * "defs": seed only RGPS buoys that define quads that have actually been used to compute deformations `../TEST_rgps`
 
-#export DIRIN_PREPARED_RGPS="/home/laurent/tmp/MOJITO/TEST_rgps"
+# IMPORTANT:
+#  => in what directory we find all the mojito-processed RGPS stuff
 export DIRIN_PREPARED_RGPS="${MOJITO_DIR}/TEST_rgps"
 
 
@@ -26,13 +31,20 @@ fi
 
 host=`hostname | cut -d '.' -f2`
 case ${host} in
+    #
     "frazilo")
-        export DATA_DIR="/data"
+        NJPAR=26
+        export DATA_DIR="/data/${USER}"
         #
-        #LIST_NEMO_EXP="BBM23U06 EVP23U06" ; ISEED_BASE='defs' ; # For scaling
-        LIST_NEMO_EXP="BBM23U07" ; ISEED_BASE='defs' ; # For scaling        
+        # Date of simu, as in file name !!!
+        export SI3DATE1="19961201"
+        export SI3DATE2="19970420"
         #
-        ;;    
+        #LIST_NEMO_EXP="EVP2403 BBM2406 BBM2407 BBM2408" ; ISEED_BASE='defs' ; # For scaling
+        LIST_NEMO_EXP="BBM2412" ; ISEED_BASE='defs' ; # For scaling
+        #
+        ;;
+    #
     "merlat")
         export DATA_DIR="/MEDIA/data"
         XTRA_SFX_SI3="_LIGHT480"
@@ -67,4 +79,8 @@ echo; echo " * MIND: mode = ${MODE} !"; echo
 
 export FNMM="${DATA_DIR}/${NEMO_CONF}/${NEMO_CONF}.L31-I/mesh_mask_${NEMO_CONF}_L31_4.2_1stLev.nc"
 
+
+echo "FNMM = ${FNMM}"
+
 mkdir -p ./figs ./npz
+
