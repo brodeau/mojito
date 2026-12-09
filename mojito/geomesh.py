@@ -1439,11 +1439,11 @@ def SelectNonOverlapQuads( pDefs, reskm ):
         return None
     print('\n *** IMPORTANT: `rcFracOverlapOK` to be used for '+str(reskm)+':', cfg.rcFracOverlapOK, '\n')
 
-    # Same order as the old script: it sorted the files on the string "<rd_ss>-<reskm>km.npz"
-    # (string order, not numerical order, kept so that the results are identical):
-    ccr  = [ str(int(rdss))+'-'+str(reskm)+'km.npz' for (rdss,_) in pDefs ]
-    zord = np.argsort(ccr)
-    vsubRes = np.array( [ int(pDefs[i][0]) for i in zord ], dtype=int ) ; # coarsifying resolution
+    # Realisations sorted by `rd_ss` (as numbers). Before (old `gatherSlctBatch.py`), they were sorted on the
+    # file names as strings ("10-..." before "5.5-...") and `rd_ss` was cut to an integer (5.5 => 5), which
+    # also changed the choice of the winner when 2 realisations have the same number of quads:
+    zord = np.argsort( [ float(rdss) for (rdss,_) in pDefs ], kind='stable' )
+    vsubRes = np.array( [ float(pDefs[i][0]) for i in zord ] ) ; # coarsifying resolution [km]
     lDefs   = [ pDefs[i][1] for i in zord ]
 
     # Number of deformation quadrangles of each realisation:
@@ -1461,8 +1461,10 @@ def SelectNonOverlapQuads( pDefs, reskm ):
     (idxmax,) = np.where(kNbPoints==Nmax)
     nn = len(idxmax)
     if nn>1:
-        (idxSckm,) = np.where( cfg.rcV_sckm == int(reskm) )
-        zdss = cfg.rcV_d_ss[idxSckm]
+        # Default `rd_ss` of the current scale, set by `config.updateConfig4Scale()` for any scale. Before, it was
+        # looked up in the list `cfg.rcV_sckm` (10, 20, 40, ... km): for any other scale nothing was found and
+        # this line crashed (NumPy shape error):
+        zdss = cfg.rc_d_ss
         ki = np.argmin( np.abs(vsubRes[idxmax] - zdss ) )
         kw = idxmax[ki]
     Nmax = kNbPoints[kw]
@@ -1483,8 +1485,12 @@ def SelectNonOverlapQuads( pDefs, reskm ):
     zmsk[0:Nmax] = 1
     knxt = Nmax
 
-    # 2/ Add the quads of the other realisations that do not overlap too much the quads already kept:
-    for kf in range(nbF):
+    # 2/ Add the quads of the other realisations that do not overlap too much the quads already kept.
+    # The realisations with the most quads come first (same rule as for the winner), as the quads added first
+    # take the space; if 2 have the same number of quads, the smallest `rd_ss` first. Before (old
+    # `gatherSlctBatch.py`) the order was that of the file names sorted as strings, without any reason:
+    vorder = np.argsort( -kNbPoints, kind='stable' )
+    for kf in vorder:
         if kf != kw:
             zX4, zY4 = lDefs[kf]['X4'], lDefs[kf]['Y4']
             zAa = lDefs[kf]['quadArea']
@@ -1497,10 +1503,12 @@ def SelectNonOverlapQuads( pDefs, reskm ):
                 zQAa =           zAa[jQ]
                 if not lOverlapAnyOtherQuad( zQxy, zQAa, zInUseXY[:knxt,:,:], zInUseAa[:knxt],
                                              frac_overlap=cfg.rcFracOverlapOK ):
-                    # Same as the old script: only the coordinates of the newly selected quad are stored,
-                    # its area stays at -9999 in `zInUseAa` (so the overlap test with it uses the area of the
-                    # other quad only):
+                    # Store the coordinates AND the area of the newly selected quad, so that the next quads are
+                    # tested against it with the largest of the 2 areas, as intended. Before (old `gatherSlctBatch.py`),
+                    # its area stayed at -9999, so the test used the area of the tested quad only (a small quad next
+                    # to a larger selected one was rejected too easily):
                     zInUseXY[knxt,:,:] = zQxy[:,:]
+                    zInUseAa[knxt]     = zQAa
                     zmsk[knxt] = 1
                     if icpt==0:
                         idxF2K.append(kf) ; # at least 1 quad selected, we keep this realisation!

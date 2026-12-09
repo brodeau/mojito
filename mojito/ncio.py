@@ -609,8 +609,8 @@ def SaveDefFiles( cd_out, pDefs, dtbin_h, reskm, corigin='RGPS' ):
     # Save it for the scaling and PDFs to come (same content as before, plus `dt_point`):
     lfout = []
     for cvar, cname, ckey, zarr in [ ('SHR','shear','xshr',Zshr), ('DIV','divergence','xdiv',ZDiv),
-                                     ('TOT','shear','xtot',Ztot) ]:
-        # (`name='shear'` for `def_TOT_*` too: kept as it was in `gatherDef.py`)
+                                     ('TOT','total','xtot',Ztot) ]:
+        # (`name='total'` for `def_TOT_*`: before, `gatherDef.py` wrote `name='shear'` there by mistake)
         cf = cd_out+'/def_'+cvar+'_'+cfroot+'.npz'
         print(' *** Saving: '+cf)
         np.savez_compressed( cf, name=cname, origin=corigin, Nbatch=nbFiles, dates_batch=kiDate,
@@ -618,3 +618,29 @@ def SaveDefFiles( cd_out, pDefs, dtbin_h, reskm, corigin='RGPS' ):
                              dt_point=Zdtp, **{ckey:zarr} )
         lfout.append(cf)
     return lfout
+
+
+
+def SaveDefBatch( cd_out, pDef, cbatch, dtbin_h, reskm, crdss='', corigin='RGPS' ):
+    '''
+       Saves the deformations of one batch into a `DEFORMATIONS_*.npz` file, with the same name and the same
+       content as the files of `deformation.py` / `gatherSlctBatch.py` (read by `diags/plot_map_def.py` for maps),
+       plus `dt`: (Npoints) time interval between the 2 records of each quad [s].
+
+       * cd_out:  folder where to save the file
+       * pDef:    deformation dictionary of the batch (from `geomesh.DeformationFromQuads()` or `geomesh.SelectNonOverlapQuads()`)
+       * cbatch:  batch name, like 'S005'
+       * dtbin_h: width of the time bins used to find the batches [hours]
+       * reskm:   nominal scale [km]
+       * crdss:   '' => one sub-sampling radius only: `DEFORMATIONS_RGPS_S005_dt72_40km.npz`
+                  'SLCT' => several radii put together: `DEFORMATIONS_RGPS_S005_dt72_SLCT40km.npz`
+       Returns: the file name
+    '''
+    cf = cd_out+'/DEFORMATIONS_'+corigin+'_'+cbatch+'_dt'+str(int(dtbin_h))+'_'+crdss+str(reskm)+'km.npz'
+    np.savez_compressed( cf, time=pDef['time'], date=pDef['date'], Npoints=pDef['Npoints'],
+                         Xc=pDef['Xc'], Yc=pDef['Yc'], X4=pDef['X4'], Y4=pDef['Y4'],
+                         divergence=pDef['divergence'], shear=pDef['shear'], total=pDef['total'],
+                         quadArea=pDef['quadArea'], origin=pDef['origin'], reskm_nmnl=pDef['reskm_nmnl'],
+                         dt=pDef['dt'] )
+    print(' *** Saved: '+cf)
+    return cf

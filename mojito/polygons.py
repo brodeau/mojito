@@ -92,7 +92,7 @@ class Quadrangle:
 
     def __init__( self,  pXYkm, xQPntIdx, vPIDs, vPtime, vQnames, vQIDs=[], date='unknown',
                   origin='unknown', reskm_nmnl=-9999 ):
-        '''
+        r'''
                => `nQ` Quadrangles!
 
             * pXYkm:   [(nP,2] array of floats] the coordinates of the nP points that define the Quads
@@ -437,10 +437,14 @@ def RecycleQuads( pXY, pTime, pIDs, pQDS,  iverbose=0 ):
 
         # This loop seems stupid, could have done a `_,ind2keep,_ = np.intersect1d(pIDs, zPids_0, return_indices=True)`
         # but for some reasons, some fuck-ups with this intersect1d !!! (and not linked to the unique option)
+        # Exactly 1 point with this ID must be found (same check as in the `nQ < nQ0` case above), and its
+        # index is used as a scalar (`idx[0]`): before, the 1-element array `pTime[idx]` was put into a scalar
+        # element, which is an error since NumPy 2 (and a point ID found twice was not detected):
         for jP in range(nP):
             (idx,) = np.where(pIDs==zPids[jP])
-            zXY[jP,:]  =   pXY[idx,:]
-            zPtime[jP] = pTime[idx]        
+            if len(idx)!=1: print(cEM+'  Z6: point ID '+str(zPids[jP])+' found '+str(len(idx))+' times in `pIDs` (should be 1)!'); exit(0)
+            zXY[jP,:]  =   pXY[idx[0],:]
+            zPtime[jP] = pTime[idx[0]]
         #lolo
         #([iii],) = np.where( (pXY[:,0]>-649.79) & (pXY[:,0]<-649.78) )
         #print('LOLO: in pXY, position of our point is iii =',iii, 'pIDs[iii] =', pIDs[iii])

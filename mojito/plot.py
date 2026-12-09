@@ -1424,7 +1424,7 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
     if title:
         ax.annotate(title, xy=(0.5, y_ttl), xycoords='figure fraction', ha='center', **cfont_ttl)
 
-    if split('\.',cfig)[-1] == 'svg':
+    if split(r'\.',cfig)[-1] == 'svg':
         cltr = ''
         if name=='Shear':
             cltr = 'a)'
@@ -1960,7 +1960,7 @@ def plot3ScalingDef( pscales, pMQ, pcOrig, pXQ=[], pXS=[], name='Total Deformati
             #
             cs='~+~'
             if zB<0.:cs='~-~'
-            plt.plot( zzx, zA*zzx*zzx+zB*zzx+zC, '-', label=r'$'+str(round(zA,2))+'\,q^2'+cs+str(round(abs(zB),3))+'\,q$',
+            plt.plot( zzx, zA*zzx*zzx+zB*zzx+zC, '-', label=r'$'+str(round(zA,2))+r'\,q^2'+cs+str(round(abs(zB),3))+r'\,q$',
                       color=vcolor[jo], linewidth=vlwdth[jo] )
 
         ax.grid(color='0.5', linestyle='-', which='major', linewidth=0.4, zorder=0.1)
@@ -2183,3 +2183,45 @@ def PlotCloud( ki, xdate, xdef, field=None, dt_days=3,
     plt.close(1)
     return 0
 
+
+
+
+def MapDefBatch( pDef, cvar, cfig, corigin='RGPS' ):
+    '''
+       Map of one deformation variable for one batch, same figure as `diags/plot_map_def.py` with 1 file
+       (same projection, zoom, ranges, color scale, title), but the deformations are taken from memory.
+
+       The color scales are the `cfg.rc_*_max_fig` values: the caller must have called
+       `config.updateConfig4Scale(reskm, mode='rgps_map')` before, as `plot_map_def.py` does.
+
+       * pDef:    deformation dictionary of the batch (from `geomesh.DeformationFromQuads()` or `geomesh.SelectNonOverlapQuads()`)
+       * cvar:    'divergence', 'shear' or 'total'
+       * cfig:    name of the figure file
+       * corigin: name in the title
+    '''
+    from . import config as cfg
+
+    if not cvar in ['divergence','shear','total']:
+        print('ERROR [MapDefBatch()]: wrong deformation variable:', cvar, '!!!'); exit(0)
+
+    # Deformation rate in day^-1, and positions of the quads (same as read from the file in `plot_map_def.py`):
+    zFD = cfg.rc_day2sec*pDef[cvar]
+    zXc, zYc = pDef['Xc'], pDef['Yc']
+
+    # Map limits: all the quads + 25 km around (as in `plot_map_def.py`):
+    zrx = [ np.min(zXc)-25. , np.max(zXc)+25. ]
+    zry = [ np.min(zYc)-25. , np.max(zYc)+25. ]
+
+    # Color scale and short name of the variable (same values as in `plot_map_def.py`):
+    if cvar == 'divergence':
+        cwhat, zFmin, zFmax, zdF = 'div', -cfg.rc_div_max_fig, cfg.rc_div_max_fig, 0.025
+    elif cvar == 'shear':
+        cwhat, zFmin, zFmax, zdF = 'shr', 0., cfg.rc_shr_max_fig, cfg.rc_df_fig
+    else:
+        cwhat, zFmin, zFmax, zdF = 'tot', 0., cfg.rc_tot_max_fig, 0.025
+
+    ShowDefQuadGeoArctic( pDef['X4'], pDef['Y4'], zFD, cfig=cfig, nmproj='SmallArctic', cwhat=cwhat,
+                          pFmin=zFmin, pFmax=zFmax, pdF=zdF, zoom=1.5, rangeX=zrx, rangeY=zry,
+                          unit=r'day$^{-1}$', title=corigin, idate=int(pDef['time']) )
+    print(' *** Map saved: '+cfig)
+    return 0

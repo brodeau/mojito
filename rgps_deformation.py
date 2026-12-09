@@ -23,7 +23,6 @@
 #    ./rgps_deformation.py --file RGPS_1996-11-07_1997-06-01_traj.nc4 --date1 19961215 --date2 19970420 \
 #                          --dtbin 72 --reskm 40 --rdss 31,33,35,37,39,41 --njobs 8
 #
-#  To reproduce exactly the old chain of scripts (for checks), add `--old-chain`.
 #
 #    L. Brodeau, 2026
 #
@@ -82,12 +81,15 @@ if __name__ == '__main__':
     parser.add_argument('--dtbin',  required=True, type=int, help='width of the time bins used to find the batches [hours]')
     parser.add_argument('--reskm',  required=True, type=int, help='nominal spatial scale of the deformation [km]')
     parser.add_argument('--rdss',   default=None, help='comma-separated sub-sampling radii [km] (default: the one of `config.py` for this scale)')
-    parser.add_argument('--mode',   default='rgps', help='quality mode (default: rgps)')
+    # The list of modes in the help comes from `config.known_modes`, so it stays up to date:
+    parser.add_argument('--mode',   default='rgps', help='quality mode, one of: '+', '.join(cfg.known_modes)+' (default: rgps)')
     parser.add_argument('--njobs',  default=1, type=int, help='number of tasks run in parallel (default: 1)')
     parser.add_argument('--outdir', default='./npz', help='folder for the output files (default: ./npz)')
-    parser.add_argument('--dt-window', default=None, help='accepted `dt` between the 2 positions of a buoy: "min,max" [hours] (default: from `config.py`)')
+    parser.add_argument('--dt-window', default=None, help='accepted `dt` between the 2 positions of a buoy: "min,max" [hours] (default: from `config.py` => --dt-window 64,100)')
     parser.add_argument('--no-time-groups', action='store_true', help='one Delaunay per batch (old behavior) instead of one per group of consistent times')
-    parser.add_argument('--old-chain', action='store_true', help='reproduce exactly the old chain of scripts: `--dt-window 66,78 --no-time-groups`')
+    parser.add_argument('--save-batches', action='store_true', help='also save the deformations of each batch into `DEFORMATIONS_*.npz` files (needed for maps with `diags/plot_map_def.py`)')
+    parser.add_argument('--pdfs', action='store_true', help='PDFs of the deformation rates at the end of the run (`PDF_*.npz` in --outdir, figures in ./figs/)')
+    parser.add_argument('--maps', default=None, help='comma-separated variables to map for each batch: divergence,shear,total (figures in ./figs/maps/)')
     args = parser.parse_args()
 
     mode  = args.mode
@@ -110,9 +112,6 @@ if __name__ == '__main__':
 
     # Window of accepted `dt` between the 2 positions of a buoy, and Delaunay per time group or not:
     lGroupTime = not args.no_time_groups
-    if args.old_chain:
-        cfg.rc_dt_pair_min, cfg.rc_dt_pair_max = 66*3600, 78*3600
-        lGroupTime = False
     if args.dt_window:
         zw = [ float(c) for c in args.dt_window.split(',') ]
         cfg.rc_dt_pair_min, cfg.rc_dt_pair_max = int(zw[0]*3600), int(zw[1]*3600)
@@ -158,28 +157,60 @@ if __name__ == '__main__':
     # The file name includes the `dt` window, as the batches depend on it:
     cwin = str(int(cfg.rc_dt_pair_min/3600))+'-'+str(int(cfg.rc_dt_pair_max/3600))+'h'
     cf_btch = args.outdir+'/RGPS_batch_selection_dt'+str(dtbin_h)+'h_'+cdtS1+'_'+cdtS2+'_mode-'+mode+'_win'+cwin+'.npz'
+
+    # "Fingerprint" of the input data the batches are made from. The cache file stores indices of points in the
+    # input data: if the input file changes (for example a new conversion of the `.mat` files with other times),
+    # these indices point to points that are no longer the right ones. So the cache is used only if its
+    # fingerprint is the same as the one of the current input: file name, file size, number of points read
+    # for the period, first and last time of these points:
+    lInPeriod = ~np.ma.getmaskarray(vIDs0)
+    zfprint = np.array( [ float(path.getsize(cf_in)), float(Np), np.min(vtime0[lInPeriod]), np.max(vtime0[lInPeriod]) ] )
+    cfprint = path.basename(cf_in)
+
+    # Is there a cache file that we can use?
+    lUseCache = False
     if path.exists(cf_btch):
+        with np.load(cf_btch) as data:
+            if 'input_file' in data.files and 'input_fprint' in data.files:
+                lUseCache = ( str(data['input_file']) == cfprint ) and np.array_equal( data['input_fprint'], zfprint )
+        if not lUseCache:
+            print('\n *** WARNING: the batches in '+cf_btch+' were not made from the current input data! => ignoring this file, scanning again...')
+
+    if lUseCache:
         print('\n *** Reading the batches already found in '+cf_btch)
         with np.load(cf_btch) as data:
             vTbin, Nbatches = data['vTbin'], int(data['Nbatches'])
             ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0 = data['NB_ini'], data['jtBinN'], data['IDs'], data['NRc'], data['ZIX0']
     else:
+        # Scan, then save the batches with the fingerprint of the input data (an old cache file is overwritten):
         vTbin, Nbatches, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0 = mjt.ScanBatchesRGPS( idt1, idt2, float(dtbin_h*3600), Nb, vIDsU0,
                                                                                    vtime0, vIDs0, vlat0, vlon0 )
         np.savez_compressed( cf_btch, dt_bin_sec=float(dtbin_h*3600), vTbin=vTbin, Nbatches=Nbatches, NB_ini=ZNB_ini,
-                             jtBinN=ZjtBinN, IDs=ZIDs, NRc=ZNRc, ZIX0=ZIX0 )
+                             jtBinN=ZjtBinN, IDs=ZIDs, NRc=ZNRc, ZIX0=ZIX0, input_file=cfprint, input_fprint=zfprint )
         print('\n *** Batches saved into '+cf_btch)
+    del lInPeriod
 
     ###################################################################################################
     # 2/ 2-record cloud of points of each batch (a batch can be forgotten, then `None`):
+    # A check of the old code that fails for one batch calls `exit()`: this stop (`SystemExit`) is caught here
+    # so that only this batch is skipped, and not the whole run (the old `01_selection_xy.py` stopped
+    # completely and lost all the following batches). The message of the failed check is printed just above:
     lClouds = []
+    lBskip  = []
     for jS in range(Nbatches):
-        zCLD = mjt.BatchCloud2Rec( jS, vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0, vtime0, vlat0, vlon0, vykm0, vxkm0,
-                                   max_t_dev_batch )
+        try:
+            zCLD = mjt.BatchCloud2Rec( jS, vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0, vtime0, vlat0, vlon0, vykm0, vxkm0,
+                                       max_t_dev_batch )
+        except SystemExit:
+            print('\n *** WARNING: batch S'+'%3.3i'%(jS)+' stopped by a check of the code (see the message above) => skipping this batch!')
+            lBskip.append(jS)
+            continue
         if zCLD is not None:
             lClouds.append( (jS, zCLD) )
     del vtime0, vIDs0, vlat0, vlon0, vykm0, vxkm0
     print('\n *** '+str(len(lClouds))+' batches kept out of '+str(Nbatches))
+    if len(lBskip)>0:
+        print(' *** WARNING: '+str(len(lBskip))+' batches were stopped by a check of the code: '+', '.join([ 'S'+'%3.3i'%(j) for j in lBskip ]))
 
     ###################################################################################################
     # 3/ For each batch and each `rd_ss`: coarsify => quads => deformations, in parallel:
@@ -203,14 +234,21 @@ if __name__ == '__main__':
     ###################################################################################################
     # 4/ For each batch, put together the deformations of the different `rd_ss` (in batch order):
     lDefs = []
+    lBdef = [] ; # batch number of each element of `lDefs` (for the names of the maps)
     for (jS,_) in lClouds:
         zDefsB = [ (rdss, dDef) for (kS, rdss, dDef, _) in lRes if kS==jS and dDef is not None ]
         if len(zDefsB)==0:
             continue
+        lBdef.append(jS)
         if len(vrdss)==1:
             lDefs.append( zDefsB[0][1] )
         else:
             lDefs.append( mjt.SelectNonOverlapQuads( zDefsB, reskm ) )
+        # Deformations of this batch saved into its own file, if asked (same name as the files of the old chain:
+        # 'SLCT' in the name when several `rd_ss` were put together):
+        if args.save_batches:
+            kk = mjt.SaveDefBatch( args.outdir, lDefs[-1], 'S'+'%3.3i'%(jS), dtbin_h, reskm,
+                                   crdss=( 'SLCT' if len(vrdss)>1 else '' ) )
 
     ###################################################################################################
     # 5/ Save the deformations of all the batches for the PDF and scaling scripts:
@@ -218,3 +256,31 @@ if __name__ == '__main__':
     lfout = mjt.SaveDefFiles( args.outdir, lDefs, dtbin_h, reskm, corigin='RGPS' )
     print('\n *** Done! Files saved:')
     for cf in lfout: print('      * '+cf)
+
+    ###################################################################################################
+    # 6/ PDFs of the deformation rates of all the batches, if asked (same as `diags/mkpdfs.py` on the `def_*` files).
+    # Rates in day^-1, all batches put together, as in the `def_*` files:
+    if args.pdfs:
+        zDiv = np.concatenate( [ cfg.rc_day2sec*d['divergence'] for d in lDefs ] )
+        zShr = np.concatenate( [ cfg.rc_day2sec*d['shear']      for d in lDefs ] )
+        zTot = np.concatenate( [ cfg.rc_day2sec*d['total']      for d in lDefs ] )
+        kk = mjt.PDFsDef( zDiv, zShr, zTot, reskm, dtbin_h, args.outdir, corigin='RGPS' )
+        del zDiv, zShr, zTot
+
+    ###################################################################################################
+    # 7/ Maps of the deformations of each batch, if asked (same figure as `diags/plot_map_def.py`).
+    # Done at the very end: the color scales are those of the mode 'rgps_map' (as in `plot_map_def.py`), and
+    # changing the configuration to this mode here has no effect on the computation, which is finished:
+    if args.maps:
+        lvmap = args.maps.split(',')
+        for cv in lvmap:
+            if not cv in ['divergence','shear','total']:
+                mjt.printEE('`--maps`: unknown variable "'+cv+'" (divergence, shear or total)')
+        kk = cfg.updateConfig4Scale( reskm, mode='rgps_map' )
+        cdmap = './figs/maps'
+        makedirs( cdmap, exist_ok=True )
+        # `lDefs` and `lBdef` (batch number of each element of `lDefs`) are in the same order:
+        for (jS, dDef) in zip(lBdef, lDefs):
+            for cv in lvmap:
+                cfig = cdmap+'/map_'+cv+'_RGPS_S'+'%3.3i'%(jS)+'_dt'+str(dtbin_h)+'_'+str(reskm)+'km.png'
+                kk = mjt.MapDefBatch( dDef, cv, cfig )

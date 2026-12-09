@@ -268,3 +268,173 @@ def Construct90P_old( ifile, vdates_batch, pdates, pdef, Nmin=1000 ):
 
     
 
+
+
+
+def PDFsDef( ZDiv, Zshr, Ztot, reskm, dtbin, cd_out, corigin='RGPS', l_cst_bins=False, rfexp_bin=0.4,
+             wVbin_min=0.0005, l_add_gaussian=False, iplot=1, idebug=1 ):
+    '''
+       PDFs of the deformation rates of one scale: shear, total, |divergence|, divergence (>0) and convergence
+       (divergence <0). This is the code of the `__main__` of `diags/mkpdfs.py`, moved here without any change
+       in the logic, so that it can be called by the driver `rgps_deformation.py` (deformations in memory) and
+       by `diags/mkpdfs.py` (deformations read in the `def_*` files).
+
+       Input:
+        * ZDiv, Zshr, Ztot: 1D arrays of divergence, shear and total deformation rates [day^-1]
+        * reskm:  nominal scale [km]
+        * dtbin:  width of the time bins used to find the batches [hours] (only for file names and content)
+        * cd_out: folder where the `PDF_*.npz` files are saved (figures go to `./figs/`)
+        * l_cst_bins, rfexp_bin, wVbin_min, l_add_gaussian, iplot, idebug: same settings and default values as
+          the global variables of `diags/mkpdfs.py`
+       Saves:
+        * `<cd_out>/PDF_<corigin>_dt<dtbin>_<reskm>km_<var>.npz` (var: shear, total, absDiv, divergence, convergence)
+        * `./figs/loglogPDF_*.png` (and `./figs/PDF_*.png` if `idebug>0`) if `iplot>0`
+    '''
+    from os   import path, mkdir
+    from .    import config as cfg
+    from .util import StdDev
+    from .plot import LogPDFdef, PlotPDFdef
+
+    cdtbin = str(dtbin)
+
+    # Width of bins in the case of constant bins:
+    if l_cst_bins:
+        wbin_div = 0.001 ; # day^-1
+        wbin_shr = 0.001 ; # day^-1
+        wbin_tot = 0.001 ; # day^-1
+
+    # Minimum and maximum deformation values acceptable for pdf:
+    k2 = cfg.updateConfig4Scale( reskm, mode='rgps', ltalk=False )
+    print(' * [PDFsDef()] => uses `rc_MinDef` =',cfg.rc_MinDef,'to clean all data / rgps, regardless of origin!!!')
+    zmin_def, zmax_def = cfg.rc_def_min_pdf, cfg.rc_def_max_pdf  ; # day^-1
+
+    # For large scales, we must increase the size of bins:
+    if   reskm >= 35. and reskm < 50.:
+        wVbin_min = 1.5*wVbin_min
+        rfexp_bin = rfexp_bin*1.2
+    elif reskm >= 50. and reskm < 100.:
+        wVbin_min = 2.*wVbin_min
+        rfexp_bin = rfexp_bin*1.5
+    elif reskm >= 100. and reskm < 200.:
+        wVbin_min = 4.*wVbin_min
+        rfexp_bin = rfexp_bin*2.
+    elif reskm >= 200. and reskm < 400.:
+        wVbin_min = 6.*wVbin_min
+        rfexp_bin = rfexp_bin*2.5
+    elif reskm >= 400. and reskm < 700.:
+        wVbin_min = 8.*wVbin_min
+        rfexp_bin = rfexp_bin*2.5
+    if reskm >= 35.:
+        print('\n * Increased the width of bins and exp growth!!! Because large scale! wVbin_min, rfexp_bin =',wVbin_min, rfexp_bin)
+
+    # Bins for divergence, shear and total deformation:
+    cxtra = ''
+    if l_cst_bins:
+        nBinsD, xbin_bounds_div, xbin_center_div = constructCstBins( zmin_def, zmax_def, wbin_div, name='divergence', iverbose=idebug )
+        nBinsS, xbin_bounds_shr, xbin_center_shr = constructCstBins( zmin_def, zmax_def, wbin_shr, name='shear',      iverbose=idebug )
+        nBinsS, xbin_bounds_tot, xbin_center_tot = constructCstBins( zmin_def, zmax_def, wbin_tot, name='shear',      iverbose=idebug )
+    else:
+        nBinsD, xbin_bounds_div, xbin_center_div = constructExpBins( rfexp_bin, zmin_def, zmax_def, wVbin_min, name='divergence', iverbose=idebug )
+        nBinsS, xbin_bounds_shr, xbin_center_shr = constructExpBins( rfexp_bin, zmin_def, zmax_def, wVbin_min, name='shear',      iverbose=idebug )
+        nBinsS, xbin_bounds_tot, xbin_center_tot = constructExpBins( rfexp_bin, zmin_def, zmax_def, wVbin_min, name='total',      iverbose=idebug )
+        cxtra = '_incB'
+
+    # Signed divergence: convergence (made positive for the graph) and divergence:
+    (idxN,) = np.where(ZDiv<-zmin_def)
+    nPn  = len(idxN)
+    Zcnv = np.zeros(nPn)
+    Zcnv[:] = - ZDiv[idxN]
+
+    (idxP,) = np.where(ZDiv> zmin_def)
+    nPp  = len(idxP)
+    Zdiv = np.zeros(nPp)
+    Zdiv[:] = ZDiv[idxP]
+
+    # The PDFs:
+    if l_add_gaussian:
+        nPs, PDF_shr, ZshrClean = computePDF( xbin_bounds_shr, xbin_center_shr, Zshr, cwhat='shear', return_cleaned=True, iverbose=idebug )
+    else:
+        nPs, PDF_shr = computePDF( xbin_bounds_shr, xbin_center_shr,    Zshr,  cwhat='shear',      iverbose=idebug )
+
+    # (own count `nPt` for the total deformation: before, in `mkpdfs.py`, it was put into `nPs` and replaced the
+    #  count of the shear, so the shear file and figures showed the count of the total deformation)
+    nPt, PDF_tot = computePDF( xbin_bounds_tot, xbin_center_tot,        Ztot,  cwhat='total',       iverbose=idebug )
+    nPD, PDF_Div = computePDF( xbin_bounds_div, xbin_center_div, np.abs(ZDiv), cwhat='Divergence',  iverbose=idebug )
+    nPd, PDF_div = computePDF( xbin_bounds_div, xbin_center_div,        Zdiv , cwhat='divergence',  iverbose=idebug )
+    nPc, PDF_cnv = computePDF( xbin_bounds_div, xbin_center_div,        Zcnv , cwhat='convergence', iverbose=idebug )
+
+    cfroot = 'PDF_'+corigin+'_dt'+cdtbin+'_'+str(reskm)+'km'
+
+    # Saving PDFs in `npz` files:
+    for (cvn, cname, zNp, zbb, zbc, zpdf) in [ ('shear',      'shear',      nPs, xbin_bounds_shr, xbin_center_shr, PDF_shr),
+                                               ('total',      'total',      nPt, xbin_bounds_tot, xbin_center_tot, PDF_tot),
+                                               ('absDiv',     'Divergence', nPD, xbin_bounds_div, xbin_center_div, PDF_Div),
+                                               ('divergence', 'divergence', nPd, xbin_bounds_div, xbin_center_div, PDF_div),
+                                               ('convergence','convergence',nPc, xbin_bounds_div, xbin_center_div, PDF_cnv) ]:
+        np.savez_compressed( cd_out+'/'+cfroot+'_'+cvn+'.npz', name=cname, origin=corigin, reskm_nmnl=reskm, dtbin=dtbin,
+                             Np=zNp, xbin_bounds=zbb, xbin_center=zbc, PDF=zpdf )
+        print(' *** Saved: '+cd_out+'/'+cfroot+'_'+cvn+'.npz')
+
+    # Gaussian with the same mean and standard deviation as the shear, for comparison:
+    if l_add_gaussian:
+        from math import pi, sqrt
+        m_shear = np.mean(ZshrClean)
+        s_shear = StdDev( m_shear, ZshrClean )
+        print(' *** mean and sigma for shear =', m_shear, s_shear)
+        zE = (xbin_center_shr[:] - m_shear )/s_shear
+        zIntShear = np.sum( PDF_shr[:]*(xbin_bounds_shr[1:]-xbin_bounds_shr[:-1]) )
+        print(' Integral of PDF of shear =', zIntShear)
+        PDF_NormS = np.exp( -0.5 * zE[:]*zE[:] ) / ( s_shear * sqrt(2.*pi) )
+        zIntGauss = np.sum( PDF_NormS[:]*(xbin_bounds_shr[1:]-xbin_bounds_shr[:-1]) )
+        zcorr = zIntShear/zIntGauss
+        print(' Integral of PDF of Gaussian =', zIntGauss)
+        PDF_NormS = PDF_NormS*zcorr
+        print(' New Integral of PDF of Gaussian =', np.sum( PDF_NormS[:]*(xbin_bounds_shr[1:]-xbin_bounds_shr[:-1]) ))
+        np.savez_compressed( cd_out+'/'+cfroot+'_GAUSSIAN-shear.npz', name='shear', origin=corigin,
+                             reskm_nmnl=reskm, dtbin=dtbin,
+                             Np=nPs, xbin_bounds=xbin_bounds_shr, xbin_center=xbin_center_shr, PDF=PDF_NormS )
+
+    # Integrals of the PDFs (should be ~1):
+    zIntShr = np.sum( PDF_shr[:]*(xbin_bounds_shr[1:]-xbin_bounds_shr[:-1]) )
+    print('\n * Integral of PDF of shear =', round(zIntShr,2) )
+    zIntDiv = np.sum( PDF_div[:]*(xbin_bounds_div[1:]-xbin_bounds_div[:-1]) )
+    print(' * Integral of PDF of divergence =', round(zIntDiv,2) )
+    zIntTot = np.sum( PDF_tot[:]*(xbin_bounds_tot[1:]-xbin_bounds_tot[:-1]) )
+    print(' * Integral of PDF of tot. def. =', round(zIntTot,2),'\n' )
+
+    # Figures:
+    if iplot>0:
+        cdir = './figs'
+        if not path.exists(cdir): mkdir(cdir)
+
+        kk = LogPDFdef( xbin_bounds_shr, xbin_center_shr, PDF_shr, Np=nPs, name='Shear',
+                        cfig=cdir+'/loglog'+cfroot+'_shear'+cxtra+'.png',      title=corigin, origin=corigin )
+        kk = LogPDFdef( xbin_bounds_tot, xbin_center_tot, PDF_tot, Np=nPt, name='Total',
+                        cfig=cdir+'/loglog'+cfroot+'_total'+cxtra+'.png',      title=corigin, origin=corigin )
+        kk = LogPDFdef( xbin_bounds_div, xbin_center_div, PDF_Div, Np=nPD, name='|Divergence|',
+                        cfig=cdir+'/loglog'+cfroot+'_Divergence'+cxtra+'.png', title=corigin, origin=corigin )
+        kk = LogPDFdef( xbin_bounds_div, xbin_center_div, PDF_div, Np=nPd, name='Divergence',
+                        cfig=cdir+'/loglog'+cfroot+'_divergence'+cxtra+'.png', title=corigin, origin=corigin )
+        kk = LogPDFdef( xbin_bounds_div, xbin_center_div, PDF_cnv, Np=nPc, name='Convergence',
+                        cfig=cdir+'/loglog'+cfroot+'_convergence'+cxtra+'.png', title=corigin, origin=corigin )
+
+        if idebug>0:
+            kk = PlotPDFdef( xbin_bounds_shr, xbin_center_shr, PDF_shr, Np=nPs, name='Shear',
+                             cfig=cdir+'/'+cfroot+'_shear'+cxtra+'.png',           title=corigin )
+            kk = PlotPDFdef( xbin_bounds_tot, xbin_center_tot, PDF_tot, Np=nPt, name='Total',
+                             cfig=cdir+'/'+cfroot+'_total'+cxtra+'.png',           title=corigin )
+            kk = PlotPDFdef( xbin_bounds_div, xbin_center_div, PDF_Div, Np=nPD, name='Divergence',
+                             cfig=cdir+'/'+cfroot+'_Divergence'+cxtra+'.png',      title=corigin )
+            # Each figure shows its own PDF (before, in `mkpdfs.py`, the "divergence" and "convergence" figures
+            # showed the PDF of |divergence| `PDF_Div` by mistake):
+            kk = PlotPDFdef( xbin_bounds_div, xbin_center_div, PDF_div, Np=nPd, name='Divergence',
+                             cfig=cdir+'/'+cfroot+'_divergence'+cxtra+'.png',      title=corigin )
+            kk = PlotPDFdef( xbin_bounds_div, xbin_center_div, PDF_cnv, Np=nPc, name='Convergence',
+                             cfig=cdir+'/'+cfroot+'_convergence'+cxtra+'.png',      title=corigin )
+
+        if l_add_gaussian:
+            kk = LogPDFdef( xbin_bounds_shr, xbin_center_shr, PDF_NormS, Np=nPs, name='Shear',
+                            cfig=cdir+'/loglog'+cfroot+'_GAUSSIAN-shear'+cxtra+'.png',      title=corigin )
+            kk = PlotPDFdef( xbin_bounds_shr, xbin_center_shr, PDF_NormS, Np=nPs, name='Shear',
+                             cfig=cdir+'/'+cfroot+'_GAUSSIAN_shear'+cxtra+'.png',           title=corigin )
+    return 0
