@@ -228,8 +228,12 @@ def SaveClassPolygon( cfile, Poly, ctype='Q', force_date='unknown', origin='unkn
         print('ERROR: [polygons.SavePolygon()] => wrong polygon type'); exit(0)
 
     cdate = Poly.date
-    if cdate != 'unknown' and force_date != 'unknown':
-        print('WARNING: [polygons.SavePolygon()] => overriding class original date: '+cdate+' with: '+force_date); exit(0)
+    # Apply `force_date` whenever it is given, and only warn when it replaces a real date.
+    # Before, the script stopped (`exit(0)`) when the class had a date, and `force_date` was
+    # silently ignored when the class had no date, so the option never worked:
+    if force_date != 'unknown':
+        if cdate != 'unknown':
+            print('WARNING: [polygons.SavePolygon()] => overriding class original date: '+cdate+' with: '+force_date)
         cdate = force_date
     if ctype=='Q':
         np.savez_compressed( cfile, date=cdate, PointXY=Poly.PointXY, MeshVrtcPntIdx=Poly.MeshVrtcPntIdx,

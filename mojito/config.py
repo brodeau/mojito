@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # -*- Mode: Python; coding: utf-8; indent-tabs-mode: nil; tab-width: 4 -*-
 
+# `exit` is used in several error paths below, so we import it explicitly rather than relying on the
+# built-in one (before, one call was `sys.exit(0)` without `sys` imported => `NameError`):
+from sys import exit
+
 fn_file_dist2coast = 'dist2coast/dist2coast_4deg_North.nc'
 
 
@@ -261,7 +265,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
                 rc_MaxDef = 0.026
             #
         else:
-            print('ERROR [updateConfig4Scale()]: scale "'+str(irk)+' km" is unknown!'); sys.exit(0)
+            print('ERROR [updateConfig4Scale()]: scale "'+str(irk)+' km" is unknown!'); exit(0)
 
 
             

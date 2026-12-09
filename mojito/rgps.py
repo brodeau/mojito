@@ -303,19 +303,22 @@ def mergeNPZ( list_npz_files, t_ref, cf_out='merged_file.npz', iverbose=0 ):
     if len(vids_u) < nP:
         print(' WARNING: [util.mergeNPZ] => some IDs are identical :(',nP-len(vids_u),'of them...')
 
-        vids_ref = vids.copy()
-        vidx     = np.arange(nP)
-
-        nP, zidx = ExcludeMultiOccurences( vids, vtime, vids_ref, vidx, t_ref )
-
-        vids  = vids_ref[zidx]
-        vtime = vtime[zidx]
-        vx    = vx[zidx]
-        vy    = vy[zidx]
-        vlon  = vlon[zidx]
-        vlat  = vlat[zidx]
-
-        del vids_ref, vidx, zidx
+        # The function that used to remove these duplicates, `ExcludeMultiOccurences()`, does not exist
+        # anymore in `mojito` (replaced by `EMO2()`, which has other arguments). Before, this branch
+        # crashed with a `NameError`; now we stop with a clear message. The old code is kept below,
+        # commented, until it is ported to `EMO2()`:
+        from .util import printEE
+        printEE('[mergeNPZ]: duplicate IDs found, and `ExcludeMultiOccurences()` no longer exists => port this to `EMO2()`!')
+        #vids_ref = vids.copy()
+        #vidx     = np.arange(nP)
+        #nP, zidx = ExcludeMultiOccurences( vids, vtime, vids_ref, vidx, t_ref )
+        #vids  = vids_ref[zidx]
+        #vtime = vtime[zidx]
+        #vx    = vx[zidx]
+        #vy    = vy[zidx]
+        #vlon  = vlon[zidx]
+        #vlat  = vlat[zidx]
+        #del vids_ref, vidx, zidx
 
     if ep2c(itime_mean) != ep2c(t_ref):
         print(' WARNING: [util.mergeNPZ] => `epoch2clock(itime_mean) != epoch2clock(t_ref)` !!!')

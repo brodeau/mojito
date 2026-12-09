@@ -392,7 +392,8 @@ if __name__ == '__main__':
                                   pFmin=0.,      pFmax=cfg.rc_shr_max_fig,  zoom=zoom, rangeX=zrx, rangeY=zry, unit=r'day$^{-1}$',
                                   title=corigin+': shear '+cresinfo )
 
-        mjt.ShowDefQuad( zX, zY, cfg.rc_day2sec*zshr, cfig=cfdir+'/zt_'+cfnm+'_Total'+figSfx,      cwhat='tot',
+        # Total deformation (`ztot`, not the shear `zshr` as was plotted before by mistake):
+        mjt.ShowDefQuad( zX, zY, cfg.rc_day2sec*ztot, cfig=cfdir+'/zt_'+cfnm+'_Total'+figSfx,      cwhat='tot',
                                   pFmin=0.,      pFmax=cfg.rc_tot_max_fig,  zoom=zoom, rangeX=zrx, rangeY=zry, unit=r'day$^{-1}$',
                                   title=corigin+': total deformation '+cresinfo )
 

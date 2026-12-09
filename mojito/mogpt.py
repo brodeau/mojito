@@ -1,5 +1,4 @@
 import numpy as np
-from itertools import combinations
 from scipy.spatial import KDTree, ConvexHull, Delaunay
 
 
@@ -16,10 +15,17 @@ def CoarsifyCloudXY( rd, XY ):
     """
     # Convert the input array to a numpy array for convenience
     XY = np.asarray(XY)
-    
-    # Initialize the output array with the first point from the input array
+
+    # Nothing to subsample if the input is empty: return 0 points and empty arrays
+    # (before, `XY[0]` below raised an IndexError):
+    if len(XY)==0:
+        return 0, np.zeros((0,2)), np.zeros(0, dtype=int)
+
+    # Initialize the output array with the first point from the input array.
+    # Its index (0) is also stored in `idxKeep`, so that `idxKeep` matches `zXYss` exactly
+    # (`XY[idxKeep] == zXYss` and `nss == len(zXYss)`). Before, index 0 was missing:
     zXYss   = [XY[0]]
-    idxKeep = []    
+    idxKeep = [0]
     # Iterate over the input array, adding points that are at least rd distance apart
     for i in range(1, len(XY)):
         # Check if the current point is at least rd distance away from all points in the output array
@@ -34,18 +40,44 @@ def CoarsifyCloudXY( rd, XY ):
 
 
 def get_quadrangular_mesh(XY):
+    '''
+    Builds all the candidate quadrangles obtained by merging each Delaunay triangle with one
+    of its neighbor triangles (the two triangles share one edge).
+
+    Parameters:
+        XY (ndarray): shape (N,2), the (x,y) coordinates of N points.
+
+    Returns:
+        ndarray: shape (M,4,2), the (x,y) coordinates of the 4 vertices of each of the M quadrangles,
+                 given in order around the quadrangle (so the quadrangle does not cross itself).
+
+    WARNING: each pair of neighbor triangles gives one quadrangle, so a triangle can be part of up to
+             3 quadrangles: the quadrangles OVERLAP, this is NOT a clean mesh!
+             For a clean quad mesh, use `geomesh.Tri2Quad()` instead.
+    '''
     tri = Delaunay(XY)
     simplices = tri.simplices
     quadrangles = []
     for i in range(len(simplices)):
         neighbors = tri.neighbors[i]
         for j in range(3):
-            if neighbors[j] != -1 and neighbors[j] > i:
-                a = simplices[i, j]
-                b = simplices[i, (j+1)%3]
-                c = simplices[i, (j+2)%3]
-                if tri.find_simplex(XY[a:b+1]) == i and tri.find_simplex(XY[b:c+1]) == i:
-                    quadrangles.append([XY[a], XY[b], XY[c], XY[simplices[neighbors[j], :][tri.neighbors[neighbors[j]] != i][0]]])
+            # In scipy's Delaunay, `neighbors[j]` is the triangle on the other side of the edge
+            # that is OPPOSITE to vertex j of triangle i (-1 if there is none, at the border).
+            # We only take `neighbors[j] > i`, so each pair of triangles is used only once:
+            k = neighbors[j]
+            if k != -1 and k > i:
+                # The 3 vertices of triangle i: `va` is opposite to the shared edge, `vb,vc` are
+                # the 2 ends of the shared edge:
+                va = simplices[i, j]
+                vb = simplices[i, (j+1)%3]
+                vc = simplices[i, (j+2)%3]
+                # The 4th vertex `vd`: the vertex of neighbor triangle k that is not on the shared edge
+                # (before, a wrong mask (`!= i`) was used here, and the test with `find_simplex()`
+                #  on index slices `XY[a:b+1]` was wrong and crashed, so it is removed):
+                [vd] = [ v for v in simplices[k,:] if v not in (vb,vc) ]
+                # Vertices in order around the quadrangle: va -> vb -> vd -> vc
+                # (vd sits across the edge vb-vc from va, so it must come between vb and vc):
+                quadrangles.append([XY[va], XY[vb], XY[vd], XY[vc]])
     return np.array(quadrangles)
 
 
@@ -82,35 +114,15 @@ def get_quadrangles(XY, Aref):
         numpy.ndarray: An array of shape (M, 8) containing the x,y cartesian coordinates of the M quadrangles,
         where each quadrangle is specified by the (x,y) coordinates of its four vertices in counter-clockwise order.
     '''
-    # Compute the squared distances between all pairs of points
-    D = np.sum((XY[:, np.newaxis, :] - XY[np.newaxis, :, :]) ** 2, axis=2)
-    
-    # Compute all combinations of four points
-    combos = combinations(range(len(XY)), 4)
-    
-    # Initialize an empty list to store the quadrangles
-    quads = []
-    
-    # Iterate over all combinations of four points
-    for c in combos:
-        # Check if the four points form a convex quadrangle
-        p1, p2, p3, p4 = [XY[i] for i in c]
-        if not is_convex(p1, p2, p3, p4):
-            continue
-        
-        # Compute the area of the quadrangle
-        #area = compute_area(p1, p2, p3, p4)
-        area = quadrangle_area(p1, p2, p3, p4)
-        
-        # Check if the area is close to the reference area
-        if not is_close(area, Aref):
-            continue
-        
-        # Add the quadrangle to the list
-        quads.append([p1[0], p1[1], p2[0], p2[1], p3[0], p3[1], p4[0], p4[1]])
-    
-    # Convert the list to a numpy array and return it
-    return np.array(quads)
+    # This function is NOT USABLE, so it stops with a clear message:
+    #  * it called `is_close()`, which is not defined anywhere => NameError at the first convex quadrangle;
+    #  * it tests all the combinations of 4 points, which is O(N^4) (about 4e10 combinations for 1000 points),
+    #    so it never finishes on real data;
+    #  * `quadrangle_area()` gives a wrong area when the 4 points are not given in order around the quadrangle.
+    # The old code was removed. To build quadrangles from a cloud of points, use `geomesh.Tri2Quad()` instead.
+    from .util import printEE
+    printEE('[mogpt.get_quadrangles()]: this experimental function does not work and was disabled,',
+            'use `Tri2Quad()` (mojito/geomesh.py) instead!')
 
 def is_convex(p1, p2, p3, p4):
     '''Check if four points form a convex quadrangle.'''

@@ -8,12 +8,15 @@ from sys import exit, stderr
 import numpy as np
 
 
-def printEE( cmsg ):
-    print('\n * ERROR!!! => '+cmsg, file=stderr)
+# Both functions accept any number of arguments, like `print()`, because they are often called
+# as `printEE('message', value1, value2)`. Before, they took only 1 argument, so such a call
+# crashed with a `TypeError` and the real error message was lost:
+def printEE( *cmsg ):
+    print('\n * ERROR!!! =>', *cmsg, file=stderr)
     exit(0)
 
-def printW( cmsg ):
-    print('\n * WARNING => '+cmsg, file=stderr)
+def printW( *cmsg ):
+    print('\n * WARNING =>', *cmsg, file=stderr)
 
     
 def chck4f( cf ):
@@ -334,13 +337,16 @@ def IndXYClones( pXY, rmask_val=-999. ):
     if (nc !=2 ):
         printEE('[IndXYClones]: second dimmension of pXY must be 2! (coordinates)')
 
+    # A row (point) is masked when BOTH its coordinates are `rmask_val`. We test the whole row at
+    # once with `np.all(...,axis=1)`. Before, `np.where(...)` + `[::2]` was used, which picks the
+    # wrong rows as soon as a row has only one coordinate equal to `rmask_val`:
+    lmaskd = np.all( pXY == rmask_val, axis=1 )
+
     # Row indices that exclude masked points:
-    (IXvalid,_) = np.where( pXY != [rmask_val,rmask_val] )
-    IXvalid = IXvalid[::2]
+    (IXvalid,) = np.where( ~lmaskd )
 
     # Row indices that select masked points:
-    (IXmaskd,_) = np.where( pXY == [rmask_val,rmask_val] )
-    IXmaskd = IXmaskd[::2]
+    (IXmaskd,) = np.where(  lmaskd )
 
     _,Iunq = np.unique( pXY, axis=0, return_index=True )
 
@@ -362,18 +368,10 @@ def GetRidOfXYClones( pXY, rmask_val=-999. ):
     if (nc !=2 ):
         printEE('[GetRidOfXYClones]: second dimmension of pXY must be 2! (coordinates)')
 
-    # Row indices that select masked points:
-    (IXmaskd,_) = np.where( pXY == [rmask_val,rmask_val] )
-    IXmaskd = IXmaskd[::2]
-
-    _,Iunq = np.unique( pXY, axis=0, return_index=True )
-
-    # keep the values of `Iunq` that are not in `IXmaskd`:
-    IXokunq = np.setdiff1d( Iunq, IXmaskd ) ;
-
-    # keep the values of `IXvalid` that are not in `IXokunq`:
-    # => that's the indices of points that could be removed to shrink `pXY` !
-    return pXY()
+    # Remove the rows given by `IndXYClones()`: the valid points that already exist once (only their
+    # first copy is kept). Masked points are kept. Before, this function ended with `return pXY()`,
+    # which always crashed (an array cannot be called like a function):
+    return np.delete( pXY, IndXYClones(pXY, rmask_val=rmask_val), axis=0 )
 
 
 
@@ -404,8 +402,13 @@ def SubSampCloud( rd_km, pCoor,  convArray='F' ):
 
     # Retrieve corresponding indices for selected points:
     idxleft = np.zeros(Nb, dtype=int)
+    # We need the row where BOTH coordinates match the kept point, hence `np.all(...,axis=1)`.
+    # Before, `np.where(zXY==zCoor[i,:])` matched any row with the same x OR the same y, so
+    # `idx[0]` could be another point (regular grid, points on the central meridian, etc.):
     for i in range(Nb):
-        (idx,_) = np.where( zXY[:,:]==zCoor[i,:] )
+        (idx,) = np.where( np.all( zXY[:,:]==zCoor[i,:], axis=1 ) )
+        if len(idx)==0:
+            printEE(cerr+'could not find back point #'+str(i)+' of the sub-sampled cloud in the input cloud!')
         idxleft[i] = idx[0]
     del zXY
         
@@ -567,23 +570,32 @@ def CancelTooClose( krec, rdkm, plat, plon, pmsk, NbPass=2, iverbose=0 ):
        * pmsk      : 2D arrays of mask [Nrec,Nbuoy]
     '''
     #
-    nB = np.sum(pmsk[krec,:]) ; # Number of valid buoys at specified records
+    nB  = np.sum(pmsk[krec,:]) ; # Number of valid buoys at specified records
+    (_,nBall) = np.shape(pmsk) ; # Total number of buoys (valid or not)
+    zlat,zlon = plat[krec,:],plon[krec,:]
+    #
+    # The mask is copied ONCE, before the passes, so that each pass starts from what the previous
+    # passes have removed (before, it was reset at each pass, and pass 2 just did the same work again).
+    # `zmsk[krec,:]` tells if a buoy is still valid at `krec` (not masked and not removed):
+    zmsk = pmsk.copy()
     #
     for jp in range(NbPass):
         print('\n *** Applying initial overlap cleaning at the scale of '+str(rdkm)+' km')
-        zbmask = np.zeros(nB, dtype='i1') + 1
-        zlat,zlon = plat[krec,:],plon[krec,:]
-        zmsk = pmsk.copy()
         #
-        for jb in range(nB):
-            if jb%1000==0: print('       pass #'+str(jp+1)+'.... '+str(jb)+' / '+str(nB)+'...')
-            # All the following work should be done if present buoy has not been cancelled yet
-            if zbmask[jb] == 1:
+        # Loop over ALL the buoys (before, it was over the first `nB` ones only, while `nB` is the
+        # number of VALID buoys, so with masked buoys some valid ones were never tested):
+        for jb in range(nBall):
+            if jb%1000==0: print('       pass #'+str(jp+1)+'.... '+str(jb)+' / '+str(nBall)+'...')
+            # All the following work should be done only if present buoy is valid and not cancelled yet:
+            if zmsk[krec,jb] == 1:
                 vdist = Haversine( zlat[jb], zlon[jb], zlat, zlon ) ; # estimates of distances (km) with all other buoy at this same time record:
-                #                        
+                #
                 if vdist[jb] != 0.:
                     printEE('[CancelTooClose()]: distance with yourself should be 0!')
                 vdist[jb] = 9999.     ; # need to mask itself (distance = 0!)
+                # Masked buoys and buoys already removed must not count as neighbors, so we give them
+                # the same large distance:
+                vdist[zmsk[krec,:]==0] = 9999.
                 rdmin = np.min(vdist)
                 if iverbose>2: print('    ==> closest neighbor buoy is at '+str(round(rdmin,2))+' km !')
                 #
@@ -596,7 +608,7 @@ def CancelTooClose( krec, rdkm, plat, plon, pmsk, NbPass=2, iverbose=0 ):
                     nr1, nr2 = np.sum(zmsk[:,jb]), np.sum(zmsk[:,j2c])
                     if iverbose>2: print(' Nb. of valid records for this buoy and the one too close:',nr1,nr2)
                     if nr1<nr2: j2c=jb ; # we should cancel this one not the found one!
-                    zbmask[j2c] = 0
+                    # Remove the buoy from `krec` onward (this also marks it as removed for the next tests):
                     zmsk[krec:,j2c] = 0
     ### for jp in range(NbPass)
 

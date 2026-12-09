@@ -99,7 +99,7 @@ if __name__ == '__main__':
     Nt, NbP, corigin, lTimePos = mjt.GetDimNCdataMJT( cf_nc_in )
 
     if NbP<4:
-        printEE('only '+str(NbP)+' points in the cloud! => exiting!!!')
+        mjt.printEE('only '+str(NbP)+' points in the cloud! => exiting!!!')
     
     if lTimePos: print(' *** "time_pos" data present in input netCDF file! => will use it!')
 
@@ -166,6 +166,25 @@ if __name__ == '__main__':
 
     print('    *  start and End dates => '+cdt1+' -- '+cdt2,' | number of buoys =>',np.sum(zmsk[:,0]), np.sum(zmsk[:,1]))
     print('        ==> nb of days =', NbDays)
+
+    # Keep only the points that are valid (mask==1) at BOTH records.
+    # A masked position is read as `FillValue` (-9999 km), so a point masked at one record (for example
+    # a `sitrack` buoy that died between the 2 records) would otherwise be used in the triangulation
+    # and in the quads with a fake position, and give wrong areas and deformations. A deformation needs
+    # the position at both records anyway. This is done before the time controls below, because the
+    # time of a masked point is not valid either:
+    zmsk2 = zmsk[:,0]*zmsk[:,1]
+    NbPv  = np.sum(zmsk2)
+    if NbPv < NbP:
+        print('\n *** Removing the '+str(NbP-NbPv)+' points that are masked at one of the 2 records!')
+        zPnmTmp = np.array( [ str(i) for i in vIDs ], dtype='U32' ) ; # names are rebuilt from `vIDs` below
+        _, vIDs, zGC, zXY, ztim = mjt.ShrinkArrays( zmsk2, zPnmTmp, vIDs, zGC, zXY, ztim, recAxis=2 )
+        del zPnmTmp
+        NbP = NbPv
+        print('      => done! Only '+str(NbP)+' points left in the game...')
+    del zmsk2, NbPv
+    if NbP<4:
+        mjt.printEE('only '+str(NbP)+' points valid at both records! => exiting!!!')
 
     # Some sanity controls on time
     if Nt==2:
@@ -285,7 +304,7 @@ if __name__ == '__main__':
         (nbP,_), (nbQ,_) = np.shape(xPxy1), np.shape(xQpnts1)                
         lquit = (nbQ<=0)
     if lquit:
-        printEE('  \n *** 0 quads from triangles!!! => exiting!!!')
+        mjt.printEE('  \n *** 0 quads from triangles!!! => exiting!!!')
         
     print('\n *** After `Tri2Quad()`: we have '+str(nbQ)+' quadrangles out of '+str(nbP)+' points!\n')
 
@@ -364,6 +383,10 @@ if __name__ == '__main__':
     
     # Recycling Quads found at 1st record (QUADS1):
     xPxy2, vTime2, xQpnts2, vPids2, vQnam2, vQIDs2  = mjt.RecycleQuads( zXY[:,:,jr], ztim[:,jr], vIDs, QUADS1,  iverbose=idebug )
+
+    # `RecycleQuads()` may drop some quads (and points), so the numbers of quads and points must be
+    # updated here, otherwise the loops below would go beyond the end of `xQpnts2`:
+    (nbP,_), (nbQ,_) = np.shape(xPxy2), np.shape(xQpnts2)
 
     # Time to spot possible issues in these recycled quads at 2nd record and fix them...
     ifix = 0 ; # if ifix>0 later, then QUADS1 has to be rebuilt!

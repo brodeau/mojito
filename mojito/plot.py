@@ -246,7 +246,9 @@ def _figMap_( pt, pvlon, pvlat, BMProj, figWH=[7,7], cdate='', pvIDs=[], cfig='b
         del zmsk
     #
     #vfig_size = [ 7.54*rzoom, 7.2*rzoom ]
-    vfig_size = figWH*rzoom
+    # Figure size scaled by the zoom. `figWH` is converted to a float numpy array first: with the
+    # default `figWH=[7,7]` (a list), `figWH*rzoom` repeated the list (integer zoom) or failed (float zoom):
+    vfig_size = np.array(figWH, dtype=float)*rzoom
     
     fig = plt.figure(num=1, figsize=(vfig_size), dpi=None, facecolor=col_bg, edgecolor=col_bg)
     ax  = plt.axes(vsporg, facecolor=col_bg)
@@ -570,7 +572,9 @@ def ShowTQMesh( pX, pY, cfig='mesh_quad_map.png', pnames=[], ppntIDs=[], qIDs=[]
                 vx, vy = pX[vids], pY[vids]
             vX, vY = np.concatenate([vx[:], vx[0:1]]), np.concatenate([vy[:],vy[0:1]])  ; # need to make an overlap to close the line
             plt.plot(vX,vY, col_blu, lw=0.7*zoom, zorder=100)
-            plt.fill_between(vX, vY, fc=col_blu, zorder=150, alpha=0.4)
+            # Fill the inside of the quad polygon. (Before, `plt.fill_between(vX, vY)` was used here: it fills
+            # the area between the edges and the line y=0, so each quad made a long shaded strip, not a cell.)
+            plt.fill(vx, vy, fc=col_blu, zorder=150, alpha=0.4)
             if lShowIDs and len(qIDs)>0:
                 # Indicate quadrangle # in its center:
                 rmLon, rmLat = np.mean( vx ), np.mean( vy ) ; # Lon,Lat at center of triangle
@@ -1080,6 +1084,9 @@ def ShowMultiDefQuadGeoArctic( p4X1, p4Y1, pF1, p4X2, p4Y2, pF2, p4X3, p4Y3, pF3
 
 
 def CleanTailPDF( pbins, pPDF ):
+    # Work on a copy, so that the caller's array is not overwritten with -9 below
+    # (`.copy()` keeps a masked array as a masked array):
+    pPDF = pPDF.copy()
     # Find when the PDF starts to become sloppy:
     (idxTst,) = np.where( (pbins>0.05) & (pPDF>0.) ) ; # only looking at the tail...
     vpdf = pPDF[idxTst]
@@ -1112,19 +1119,30 @@ def _linear_fit_loglog_( px, py,  pbins_bnd=[], from_prcntl=None, to_prcntl=None
     from scipy.optimize import curve_fit
     #
     Np = len(py)
-    jp1 = 0
-    jp2 = Np-1
+    # Window of points used for the fit: from index `jp1` to index `jlast`, both INCLUDED,
+    # and both counted in the full `px,py` arrays. By default all points are used
+    # (before, the last point was always left out because of the `[jp1:jp2]` slice):
+    jp1   = 0
+    jlast = Np-1
     (nbb,) = np.shape(pbins_bnd)
     if (from_prcntl or to_prcntl) and nbb==Np+1:
         if from_prcntl: jp1 = IdxPercentilePDF( pbins_bnd, py, xp=from_prcntl )
-        if to_prcntl:   jp2 = IdxPercentilePDF( pbins_bnd, py, xp=to_prcntl )
+        # Same meaning as before for the upper percentile: the last point used is the one just
+        # before the index returned by `IdxPercentilePDF`:
+        if to_prcntl:   jlast = IdxPercentilePDF( pbins_bnd, py, xp=to_prcntl ) - 1
         print('&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&')
-        print('LOLO: 1st and last:', py[jp1], py[jp2-1])
+        print('LOLO: 1st and last:', py[jp1], py[jlast])
         print('&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&&')
     #
-    idxKeep = np.where(py>0.)
-    zx = px[idxKeep][jp1:jp2]
-    zy = py[idxKeep][jp1:jp2]
+    # Select the window FIRST (indices of the full arrays), THEN keep only the points with y>0
+    # (needed for the log). Before, the y>0 filter was applied first, so `jp1,jp2` (indices of the
+    # full arrays) pointed to other points than wanted as soon as a point before them was removed.
+    # Masked points (masked arrays) are also removed:
+    zxw = np.ma.getdata( px[jp1:jlast+1] )
+    zyw = py[jp1:jlast+1]
+    lok = np.ma.filled( zyw>0., False )
+    zx  = np.asarray( zxw )[lok]
+    zy  = np.asarray( np.ma.getdata(zyw) )[lok]
     #
     zx = np.log(zx)
     zy = np.log(zy)
@@ -1136,7 +1154,8 @@ def _linear_fit_loglog_( px, py,  pbins_bnd=[], from_prcntl=None, to_prcntl=None
     zcoeffs, _ = curve_fit(_line_, zx, zy)
     #
     if nbb==Np+1:
-        return zcoeffs, px[jp1], px[jp2-1]
+        # Return the x values of the first and last points of the fit window (same window as used above):
+        return zcoeffs, px[jp1], px[jlast]
     else:
         return zcoeffs
 
@@ -1169,7 +1188,16 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
         vA, vB = np.zeros(5), np.zeros(5)
         # (pbinc>0.04) & (pbinc<0.501)
         #zscl1, zscl2 = 0.04, 0.501 ; # scale range to extrac
-    
+
+    # Work on copies of the PDFs: below, small values and the tail are overwritten (-9999, -9) before
+    # being masked. Before, this was done in the caller's own arrays, which damaged its data (for example
+    # a `PlotPDFdef()` call made after this function lost the tail of the PDF).
+    # `subok=True` keeps masked arrays as masked arrays:
+    ppdf1 = np.array( ppdf1, copy=True, subok=True )
+    ppdf2 = np.array( ppdf2, copy=True, subok=True )
+    ppdf3 = np.array( ppdf3, copy=True, subok=True )
+    ppdf4 = np.array( ppdf4, copy=True, subok=True )
+
     l_comp2 = (  np.shape(ppdf2)==(nB,) )
     l_comp3 = ( l_comp2 and np.shape(ppdf3)==(nB,) )
     l_comp4 = ( l_comp2 and l_comp3 and np.shape(ppdf4)==(nB,) )
@@ -1218,8 +1246,9 @@ def LogPDFdef( pbinb, pbinc, ppdf1, Np=None, name='Divergence', cfig='PDF.png', 
         cxlabs = ['0.005', '0.01', '0.025', '0.05', '0.1']
         rycut_tiny =0.7
 
-    if reskm>30:
-        lmask_tiny, lmask_tiny2, lmask_tiny3, lmask_tiny4 = True, True, True
+    # (Removed here: `if reskm>30:` followed by an assignment of 3 values to the 4 `lmask_tiny*` flags,
+    #  which crashed with a `ValueError` for every scale > 30 km. The 4 flags are already all set to
+    #  `True` above, so the line had no other effect.)
 
     ki = FigInitStyle( fntzoom=4. )
 
@@ -1783,11 +1812,17 @@ def plot3ScalingDef( pscales, pMQ, pcOrig, pXQ=[], pXS=[], name='Total Deformati
                 zAB[:,jo,jq] = _linear_fit_loglog_(pscales[idxKeep,jo], pMQ[idxKeep,jo,jq])
 
 
+    # Number of valid points for each scale and origin, used for the labels on the figures.
+    # It can only be computed when the point cloud `pXQ` is given with the expected 4D shape;
+    # before, this loop always ran and crashed when `pXQ` was not given (default `[]`).
+    # `np.ma.getdata()` works for both plain and masked arrays (`.data` only works for masked arrays):
+    lHaveXQ = ( len(np.shape(pXQ))==4 and np.shape(pXQ)[1:]==(Ns,No,3) )
     vNbPoints = np.zeros((Ns,No), dtype=int)
-    for js in range(Ns):
-        for jo in range(No):
-            (idxOk,) = np.where(pXQ[:,js,jo,0].data>0)
-            vNbPoints[js,jo] = len(idxOk)
+    if lHaveXQ:
+        for js in range(Ns):
+            for jo in range(No):
+                (idxOk,) = np.where(np.ma.getdata(pXQ[:,js,jo,0])>0)
+                vNbPoints[js,jo] = len(idxOk)
 
         
     ki = FigInitStyle( fntzoom=3 )
@@ -1835,7 +1870,8 @@ def plot3ScalingDef( pscales, pMQ, pcOrig, pXQ=[], pXS=[], name='Total Deformati
     ax.annotate('q=2', xy=(610, 2.5e-4), xycoords='data', ha='left', **cfont_clbunit)
     ax.annotate('q=3', xy=(610, 4.5e-6),  xycoords='data', ha='left', **cfont_clbunit)
     #
-    if lAddNumberPoints:
+    # Point-count labels: only when the counts could be computed (`pXQ` given):
+    if lAddNumberPoints and lHaveXQ:
         for js in range(Ns):
             for jo in range(No):
                 cflabN  = { 'fontname':'Open Sans', 'fontweight':'medium', 'fontsize':14, 'color':vcolor[jo] }
@@ -1880,10 +1916,12 @@ def plot3ScalingDef( pscales, pMQ, pcOrig, pXQ=[], pXS=[], name='Total Deformati
                 plt.loglog( pXS[:,:,jo], pXQ[:,:,jo,0], 'o', markersize=1, linestyle='none', fillstyle=vmrkfs[jo],
                             color=vcolor[jo], label=None, alpha=0.25, zorder=5 )
 
-    for js in range(Ns):
-        for jo in range(No):
-            cflabN  = { 'fontname':'Open Sans', 'fontweight':'medium', 'fontsize':14, 'color':vcolor[jo] }
-            ax.annotate( str(vNbPoints[js,jo]) , xy=(pscales[js,0],(1.-jo*0.2)*1.5*ylog_min), ha='center', xycoords='data', **cflabN )
+    # Point-count labels at the bottom of the cloud figure: only when the counts could be computed (`pXQ` given):
+    if lHaveXQ:
+        for js in range(Ns):
+            for jo in range(No):
+                cflabN  = { 'fontname':'Open Sans', 'fontweight':'medium', 'fontsize':14, 'color':vcolor[jo] }
+                ax.annotate( str(vNbPoints[js,jo]) , xy=(pscales[js,0],(1.-jo*0.2)*1.5*ylog_min), ha='center', xycoords='data', **cflabN )
     #
     plt.savefig(cfig_cld, dpi=300, orientation='portrait', transparent=False)
     plt.close(1)

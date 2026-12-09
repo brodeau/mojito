@@ -59,7 +59,7 @@ def SaveRGPStoNC( ncFile, ptime, pIDs, pykm, pxkm, plat, plon, pqual=[], Nstrm=N
         y.setncattr('standard_name', "y_coordinate")
 
         lon[:] = plon[:]
-        lon.setncattr('units', "degrees_easth")
+        lon.setncattr('units', "degrees_east") ; # CF standard units (was a typo: "degrees_easth")
         lon.setncattr('long_name', "longitude coordinate of virtual buoy")
         lon.setncattr('standard_name', "longitude")
 
@@ -223,7 +223,7 @@ def GetModelSeaIceConc( fNCsi3, name='siconc', krec=0, expected_shape=[] ):
     if len(expected_shape)>0:
         if np.shape(zsic) != expected_shape:
             print('ERROR [GetModelSeaIceConc]: wrong shape for sea-ice concentration read:',np.shape(zsic),', expected:',expected_shape)
-            sys.exit(0)
+            exit(0) ; # `exit` is imported from `sys` at the top (before: `sys.exit` with `sys` not imported => NameError)
             
     return zsic
 
@@ -272,8 +272,10 @@ def ncSaveCloudBuoys( cf_out, ptime, pIDs, pY, pX, pLat, pLon, mask=[], xtime=[]
     #
     v_time.units = tunits
     v_bid.units  = 'ID of buoy'
-    x_lat.units = 'degrees north'
-    x_lon.units = 'degrees south'
+    # CF standard units, so that netCDF tools recognize latitude and longitude
+    # (before: 'degrees north' and 'degrees south', the latter being wrong for a longitude):
+    x_lat.units = 'degrees_north'
+    x_lon.units = 'degrees_east'
     x_ykm.units    = 'km'
     x_xkm.units    = 'km'
     #

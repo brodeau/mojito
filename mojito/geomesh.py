@@ -425,6 +425,11 @@ def Tri2Quad( pTRIAs, anglRtri=(15.,115.), ratioD=0.5, anglR=(65.,120.), areaR=(
 
     else:
         print('\n WARNING => No Quads could be generated! :(')
+        # Return the empty arrays now: the checks below (crossed quads, negative areas) cannot work
+        # on 0 quads (`QuadsAreas()` would stop with a misleading "wrong number of dims" error),
+        # and the caller is expected to test for 0 quads and stop with a clear message:
+        print('')
+        return zPxy, zPIDs, zPtime, zQpind, zQname
     print('')
 
     
@@ -443,8 +448,14 @@ def Tri2Quad( pTRIAs, anglRtri=(15.,115.), ratioD=0.5, anglR=(65.,120.), areaR=(
                     i1, i2, i3 = 3, 1, 2
                 elif ipass==2:
                     i1, i2, i3 = 3, 2, 1
+                # Apply the SAME permutation to the point indices (`zQpind`, quad-point frame) and to
+                # the point IDs (`zQPT`, triangle-point frame), and build the name from the current
+                # `zQPT` row. Before, the name was built from the ORIGINAL order while the indices
+                # were permuted from the CURRENT order, so after pass #2 the name did not match the
+                # vertex order anymore:
                 zQpind[jQ,1:]   = [ zQpind[jQ,i1],   zQpind[jQ,i2],   zQpind[jQ,i3]   ]
-                zQname[jQ]      = zcN[zQPT[jQ,0]]+'-'+zcN[zQPT[jQ,i1]]+'-'+zcN[zQPT[jQ,i2]]+'-'+zcN[zQPT[jQ,i3]]
+                zQPT[jQ,1:]     = [ zQPT[jQ,i1],     zQPT[jQ,i2],     zQPT[jQ,i3]     ]
+                zQname[jQ]      = zcN[zQPT[jQ,0]]+'-'+zcN[zQPT[jQ,1]]+'-'+zcN[zQPT[jQ,2]]+'-'+zcN[zQPT[jQ,3]]
                 zQcoor[jQ,:,:] = zPxy[zQpind[jQ,:],:] ; # is build upon `zQpind` and `zPxy` !!!
                 #
                 if IsQuadCrossed( zQcoor[jQ,:,:] ):
@@ -599,9 +610,13 @@ def PDVfromPos( pdt, pXY1, pXY2, pA1, pA2,  xtime1=[], xtime2=[], iverbose=0 ):
     zY = 0.5*( pXY1[:,:,1] + pXY2[:,:,1] )
 
     # Area of quadrangles at center of time interval:
+    # Green's theorem: the contour sums below use the vertices at the center of the time interval
+    # (`zX`,`zY`), so they must be divided by the area of THIS same quad, computed from the same
+    # vertices. Before, the area at time 1 (`pA1`) was used, which biased the derivatives by about
+    # (A_mid-A1)/A1 ~ 0.5*div*dt (with the sign of the divergence). `pA1`,`pA2` are not used anymore
+    # but kept in the arguments so that the callers do not change:
     zA = np.zeros(nq) - 999.
-    #zA[:] = 0.5*( pA1 + pA2 ) ; #* 1.e6 ; # 1.e6 => from km^2 to m^2
-    zA[:] = pA1 ; #* 1.e6 ; # 1.e6 => from km^2 to m^2
+    zA[:] = QuadsAreas( np.stack( [zX,zY], axis=2 ) ) ; # shape of input: (nq,4,2) [km^2]
     if iverbose>1:
         print('')
         for jQ in range(0,nq,100):
