@@ -485,11 +485,14 @@ def Tri2Quad( pTRIAs, anglRtri=(15.,115.), ratioD=0.5, anglR=(65.,120.), areaR=(
     return zPxy, zPIDs, zPtime, zQpind, zQname
 
 
-def CancelQuadVrtcTDev( pPxy, pPids, pTime, pQpnts, pQnam, t_dev_cancel, mode='stdev' ):
+def CancelQuadVrtcTDev( pPxy, pPids, pTime, pQpnts, pQnam, t_dev_cancel, mode='stdev', lExitIfNone=True ):
     '''
     #
     # Get rid of quadrangles that have excessively asynchronous vertices:
     #  * t_dev_cancel: maximum time deviation allowed accros the 4 vertices of a quadrangle [s]
+    #  * lExitIfNone:  if True (old behavior) stop the program when no quad is left,
+    #                  if False return empty arrays instead (`QuadMesh2Rec()` uses this for each
+    #                  time group of points, a group without valid quads must not stop everything)
     #
     '''
     from .util import StdDev
@@ -517,6 +520,11 @@ def CancelQuadVrtcTDev( pPxy, pPids, pTime, pQpnts, pQnam, t_dev_cancel, mode='s
     idxQkeep = np.array( idxQkeep , dtype=int )
     nQn = len(idxQkeep)
     if nQn<=0:
+        if not lExitIfNone:
+            # No quad left: return empty arrays (same types as the normal output) instead of stopping:
+            print(' * [CancelQuadVrtcTDev()]: 0 quads left!!! => returning empty arrays!')
+            return np.zeros((0,2)), np.zeros(0,dtype=int), np.zeros(0,dtype=int), np.zeros((0,4),dtype=int), \
+                   np.zeros(0,dtype='U32'), np.zeros(0,dtype=int), np.zeros(0,dtype=int)
         print(' * [CancelQuadVrtcTDev()]: 0 quads left!!! => exiting!!!'); exit(0)
     if nQn<nQ:
         # Some Quads must be cancelled!!!!
@@ -855,3 +863,668 @@ def QuadStat( kr, QD, resolkm=None, tolArea=None ):
             exit(0)
     #
     return 0
+
+
+
+def TimeGroups2Rec( ptim, t_tol ):
+    '''
+       Splits a 2-record cloud of points into groups of points whose times are consistent at BOTH records.
+       Used to build quadrangles separately in each group (one Delaunay per group): with RGPS, a batch
+       mixes points from several SAR images (each image has a single time); a quadrangle needs vertex
+       times that differ by less than `t_tol` at both records (`CancelQuadVrtcTDev(mode='maxdiff')`),
+       so a single Delaunay on the whole batch builds, along the borders between images, triangles that
+       mix images and can never give a valid quadrangle, while the points could have made valid ones
+       with points of their own image.
+
+       Method: sort the points by time at the 1st record and cut where the gap between 2 consecutive
+       times is >= `t_tol`; then do the same inside each group with the times at the 2nd record.
+       => 2 points in different groups always have times that differ by >= `t_tol` at one of the records,
+          so they could not be in the same valid quadrangle anyway: no valid quadrangle is lost.
+
+       * ptim:  (nP,2) time of each point at the 2 records [s]
+       * t_tol: time tolerance [s] (`cfg.rc_t_dev_cancel`)
+       Returns: list of 1D arrays of point indices, one per group
+    '''
+    def _split_( pidx, pt ):
+        # Split the points `pidx` (indices) based on their times `pt[pidx]`:
+        zo  = pidx[np.argsort( pt[pidx], kind='stable' )]
+        zts = pt[zo]
+        icut = np.where( np.diff(zts) >= t_tol )[0] + 1
+        return np.split( zo, icut )
+    #
+    vgrp = []
+    for zg1 in _split_( np.arange(np.shape(ptim)[0]), ptim[:,0] ):
+        vgrp.extend( _split_( zg1, ptim[:,1] ) )
+    return vgrp
+
+
+
+def _QuadsAtRec1_( pXY, pIDs, ptim, pPnm, corigin, reskm, mode_ctl_vrtc, lExitIfNone=True, idebug=0 ):
+    '''
+       Part of `QuadMesh2Rec()`, done on a set of points at the 1st record (all the points of the batch,
+       or one time group): Delaunay triangulation => triangles merged into quadrangles (`Tri2Quad()`)
+       => for RGPS, removal of the quads with too much time deviation across their 4 vertices.
+       Code moved from `generate_quad_mesh.py` without change in the logic.
+
+       * pXY: (nP,2) coordinates [km], pIDs: (nP) IDs, ptim: (nP) times [s], pPnm: (nP) names of the points
+       Returns: xPxy, vPids, vTime, xQpnts, vQnam (as `Tri2Quad()`), or `None` if no quad could be built
+    '''
+    from scipy.spatial import Delaunay
+    from .         import config as cfg
+    from .polygons import Triangle
+
+    zXY, zIDs, ztim, zPnm = pXY.copy(), pIDs.copy(), ptim.copy(), pPnm.copy()
+    NbP = len(zIDs)
+
+    # Generating triangular meshes out of the cloud of points for 1st record:
+    lOK = False
+    while not lOK:
+
+        TRI = Delaunay(zXY)
+
+        xTpnts = TRI.simplices.copy() ; # shape = (Nbt,3) A simplex of 2nd order is a triangle! *_*
+        (NbT,_) = np.shape(xTpnts) ; # NbT => number of triangles
+        xNeighborIDs = TRI.neighbors.copy() ;  # shape = (Nbt,3)
+
+        # For some reasons, here, `xTpnts` can involve less points than the number of points
+        # fed into Delaunay (zXY), if it is the case we have to shrink `zXY`, `zIDs`, `zPnm`, `ztim`
+        # accordingly, and do the triangulation again...
+        PntIdxInUse = np.unique( xTpnts.flatten() )
+        NbPnew      = len(PntIdxInUse)
+        lOK = ( NbPnew == NbP )
+
+        if not lOK:
+            if NbPnew > NbP:
+                print('ERROR [_QuadsAtRec1_()]: `NbPnew > NbP` !!!'); exit(0)
+            print('\n *** Need to cancel the '+str(NbP-NbPnew)+' points that vanished in Delaunay triangulation!')
+            zXY, zIDs, ztim, zPnm = zXY[PntIdxInUse,:], zIDs[PntIdxInUse], ztim[PntIdxInUse], zPnm[PntIdxInUse]
+            NbP = NbPnew
+            print('      => done! Only '+str(NbP)+' points left in the game...')
+
+        del PntIdxInUse, NbPnew
+
+    ### while not lOK
+    print('\n *** We have '+str(NbT)+' triangles!')
+
+    # Conversion to the `Triangle` class:
+    TRIAS = Triangle( zXY, xTpnts, xNeighborIDs, zIDs, ztim, zPnm, origin=corigin )
+    del xTpnts, xNeighborIDs, TRI
+
+    # Merge triangles into quadrangles:
+    zA_ideal = reskm*reskm ; # ideal Area of quadrangles to build!
+    xPxy1, vPids1, vTime1, xQpnts1, vQnam1 = Tri2Quad( TRIAS, anglRtri=(cfg.rc_Tang_min,cfg.rc_Tang_max),
+                                                       ratioD=cfg.rc_dRatio_max, anglR=(cfg.rc_Qang_min,cfg.rc_Qang_max),
+                                                       areaR=(cfg.rc_Qarea_min,cfg.rc_Qarea_max), areaIdeal=zA_ideal,
+                                                       idbglev=idebug )
+    del TRIAS
+
+    lquit = ( np.shape(xPxy1)==(0,) or np.shape(xQpnts1)==(0,) )
+    if not lquit:
+        (nbP,_), (nbQ,_) = np.shape(xPxy1), np.shape(xQpnts1)
+        lquit = (nbQ<=0)
+    if lquit:
+        print('\n *** 0 quads from triangles!')
+        return None
+
+    print('\n *** After `Tri2Quad()`: we have '+str(nbQ)+' quadrangles out of '+str(nbP)+' points!\n')
+
+    if corigin == 'RGPS':
+        nbQo,nbPo = nbQ,nbP
+        # Check if time deviation accros the 4 vertices of a quadrangle is too large, and cancel it if so...
+        xPxy1, vPids1, vTime1, xQpnts1, vQnam1, _, _ = CancelQuadVrtcTDev( xPxy1, vPids1, vTime1, xQpnts1, vQnam1,
+                                                                            cfg.rc_t_dev_cancel, mode=mode_ctl_vrtc,
+                                                                            lExitIfNone=lExitIfNone )
+        (nbP,_), (nbQ,_) = np.shape(xPxy1), np.shape(xQpnts1)
+        print(' *** '+str(nbQo-nbQ)+' quads ('+str(nbPo-nbP)+' points) were supressed for inconsistent time across vertices! (t_dev<'
+              +str(round(cfg.rc_t_dev_cancel/3600.,3))+'h)')
+        if nbQ==0:
+            return None
+
+    return xPxy1, vPids1, vTime1, xQpnts1, vQnam1
+
+
+
+def QuadMesh2Rec( pCLD, reskm, lGroupTime=True, mode_ctl_vrtc='maxdiff', idebug=0 ):
+    '''
+       Builds the quadrangular meshes of a 2-record cloud of points: quads are built at the 1st record
+       and the same quads are followed at the 2nd record. This is the code of the `__main__` of
+       `generate_quad_mesh.py`, moved here without any change in the logic, except the option `lGroupTime`.
+
+       `config.initialize(mode)` and `config.updateConfig4Scale(reskm, mode)` must have been called by the
+       caller before (they set all the `cfg.*` values used here).
+
+       Input:
+        * pCLD:  a `Cloud2R` object (for example from `util.CoarsifyCloud()`)
+        * reskm: nominal scale of the quads [km]
+        * lGroupTime: True  => one Delaunay triangulation per group of points with consistent times at both
+                               records (`TimeGroups2Rec()` with `cfg.rc_t_dev_cancel`): more valid quads (RGPS)
+                      False => old behavior of `generate_quad_mesh.py`: one Delaunay on all the points
+        * mode_ctl_vrtc: how the time deviation across the 4 vertices of a quad is measured ('maxdiff' as before)
+       Returns:
+        * QUADS1, QUADS2: the 2 `Quadrangle` objects (1st and 2nd record), same as the 2 `Q-mesh_*.npz` files
+          that `generate_quad_mesh.py` saved, or `None` if no quad could be built (the old script then
+          stopped without writing any file)
+    '''
+    from .         import config as cfg
+    from .polygons import Quadrangle, RecycleQuads, KeepSpcfdQuads
+    from .util     import epoch2clock as e2c
+    # Error raised by the Delaunay triangulation (qhull) on a degenerate set of points (its location
+    # depends on the scipy version):
+    try:
+        from scipy.spatial import QhullError
+    except ImportError:
+        from scipy.spatial.qhull import QhullError
+
+    corigin = pCLD.origin
+    NbP     = pCLD.nP
+
+    if NbP<4:
+        print('\n *** [QuadMesh2Rec()]: only '+str(NbP)+' points in the cloud! => no quads!')
+        return None
+
+    zA_ideal = reskm*reskm ; # ideal Area of quadrangles to build!
+    print('\n *** Max time deviation accepted across vertices of a Quad: `rc_t_dev_cancel` =',cfg.rc_t_dev_cancel,'s')
+    print('\n *** Will only retain quadrangles with an area comprised between '
+          +str(round(cfg.rc_Qarea_min,1))+' km^2 and '+str(round(cfg.rc_Qarea_max,1))+' km^2, Nominal='+str(zA_ideal)+'km^2')
+    print('       + min and max angles, and ratio dev:', cfg.rc_Qang_min, cfg.rc_Qang_max, cfg.rc_dRatio_max)
+
+    # Work on copies of the data of the cloud ('F' convention: (nP,2,Nrec) and (nP,Nrec)):
+    vdate = pCLD.vdate.copy()
+    vIDs  = pCLD.vIDs.copy()
+    zGC   = pCLD.xGC.copy()
+    zXY   = pCLD.xXY.copy()
+    zmsk  = pCLD.xmsk.copy()
+    ztim  = pCLD.xtim.copy()
+
+    # Need some calendar info:
+    NbDays = int( (vdate[1] - vdate[0]) / cfg.rc_day2sec )
+    print('    *  start and End dates => '+e2c(vdate[0])+' -- '+e2c(vdate[-1]),' | number of buoys =>',np.sum(zmsk[:,0]), np.sum(zmsk[:,1]))
+    print('        ==> nb of days =', NbDays)
+
+    # Keep only the points that are valid (mask==1) at BOTH records.
+    # A masked position is read as `FillValue` (-9999 km), so a point masked at one record would otherwise
+    # be used in the triangulation and in the quads with a fake position. A deformation needs the position
+    # at both records anyway. This is done before the time controls below, because the time of a masked
+    # point is not valid either:
+    zmsk2 = zmsk[:,0]*zmsk[:,1]
+    NbPv  = np.sum(zmsk2)
+    if NbPv < NbP:
+        print('\n *** Removing the '+str(NbP-NbPv)+' points that are masked at one of the 2 records!')
+        zPnmTmp = np.array( [ str(i) for i in vIDs ], dtype='U32' )
+        _, vIDs, zGC, zXY, ztim = ShrinkArrays( zmsk2, zPnmTmp, vIDs, zGC, zXY, ztim, recAxis=2 )
+        del zPnmTmp
+        NbP = NbPv
+        print('      => done! Only '+str(NbP)+' points left in the game...')
+    del zmsk2, NbPv
+    if NbP<4:
+        print('\n *** [QuadMesh2Rec()]: only '+str(NbP)+' points valid at both records! => no quads!')
+        return None
+
+    # Some sanity controls on time:
+    zdt = vdate[1] - vdate[0]
+    print('     => based on these 2 dates the "mean" `dt` =',round(zdt/(3600*24),1),' days')
+    zzt = ztim[:,1] - ztim[:,0]
+    if np.any( zzt == 0. ):
+        print('ERROR [QuadMesh2Rec()]: some identical times in the 1st and 2nd records!!!'); exit(0)
+    del zzt
+
+    zPnm = np.array( [ str(i) for i in vIDs ], dtype='U32' ) ; # Name for each point, based on 1st record...
+
+    # Same date string as in the old script for both Quadrangle objects (it used the date of the 2nd
+    # record for both, as `cdats` was updated before `QUADS1` was built):
+    cdats = e2c(vdate[1])
+
+    ##############
+    # 1st record #
+    ##############
+    jr = 0
+
+    if lGroupTime:
+        # One Delaunay triangulation per group of points with consistent times at both records,
+        # then all the quads of all the groups are put together:
+        vgrp = TimeGroups2Rec( ztim, cfg.rc_t_dev_cancel )
+        print('\n *** Points split into '+str(len(vgrp))+' groups of consistent time at both records (tolerance = '
+              +str(cfg.rc_t_dev_cancel)+' s)')
+        lPxy, lPids, lTime, lQpnts, lQnam = [], [], [], [], []
+        iPoff = 0 ; # offset of point indices of the current group in the arrays put together
+        for zg in vgrp:
+            if len(zg) < 4: continue ; # cannot make any quad
+            try:
+                zres = _QuadsAtRec1_( zXY[zg,:,jr], vIDs[zg], ztim[zg,jr], zPnm[zg], corigin, reskm, mode_ctl_vrtc,
+                                      lExitIfNone=False, idebug=idebug )
+            except QhullError as zerr:
+                # Delaunay can fail on a degenerate group (for example all points aligned): no quad from it
+                print('\n *** [QuadMesh2Rec()]: no triangulation possible for a group of '+str(len(zg))+' points ('+str(zerr)[:80]+')')
+                zres = None
+            if zres is None: continue
+            zPxy, zPids, zTime, zQpnts, zQnam = zres
+            lPxy.append(zPxy) ; lPids.append(zPids) ; lTime.append(zTime)
+            lQpnts.append(zQpnts + iPoff) ; lQnam.append(zQnam)
+            iPoff += len(zPids)
+        if len(lQpnts)==0:
+            print('\n *** [QuadMesh2Rec()]: 0 quads from triangles in all the groups! => no quads!')
+            return None
+        xPxy1, vPids1, vTime1 = np.concatenate(lPxy,axis=0), np.concatenate(lPids), np.concatenate(lTime)
+        xQpnts1, vQnam1       = np.concatenate(lQpnts,axis=0), np.concatenate(lQnam)
+        del lPxy, lPids, lTime, lQpnts, lQnam
+        if len(np.unique(vPids1)) != len(vPids1):
+            print('ERROR [QuadMesh2Rec()]: the same point is used in 2 groups!'); exit(0)
+    else:
+        # Old behavior: one Delaunay triangulation on all the points:
+        zres = _QuadsAtRec1_( zXY[:,:,jr], vIDs, ztim[:,jr], zPnm, corigin, reskm, mode_ctl_vrtc,
+                              lExitIfNone=True, idebug=idebug )
+        if zres is None:
+            return None
+        xPxy1, vPids1, vTime1, xQpnts1, vQnam1 = zres
+    del zres
+
+    (nbP,_), (nbQ,_) = np.shape(xPxy1), np.shape(xQpnts1)
+    print('\n *** At 1st record: '+str(nbQ)+' quadrangles out of '+str(nbP)+' points!\n')
+
+    ##############
+    # 2nd record #
+    ##############
+    jr = 1
+    print('\n *** Quad recycling for jr=',jr)
+
+    QUADS1 = Quadrangle( xPxy1, xQpnts1, vPids1, vTime1, vQnam1, date=cdats, origin=corigin, reskm_nmnl=reskm )
+
+    # Recycling Quads found at 1st record (QUADS1):
+    xPxy2, vTime2, xQpnts2, vPids2, vQnam2, vQIDs2  = RecycleQuads( zXY[:,:,jr], ztim[:,jr], vIDs, QUADS1,  iverbose=idebug )
+
+    # `RecycleQuads()` may drop some quads (and points), so the numbers of quads and points must be updated here:
+    (nbP,_), (nbQ,_) = np.shape(xPxy2), np.shape(xQpnts2)
+
+    # Time to spot possible issues in these recycled quads at 2nd record and fix them...
+    ifix = 0 ; # if ifix>0 later, then QUADS1 has to be rebuilt!
+
+    # Fix #1: possible that some quads that were ok at the first record have become twisted (with a negative area) now
+    # at the second record:
+    nbQo,nbPo = nbQ,nbP
+    zQcoor = np.array( [ xPxy2[xQpnts2[jQ,:],:] for jQ in range(nbQ) ])
+    zareas = QuadsAreas( zQcoor )
+    if np.any(zareas < 0.):
+        print('WARNING: some quads have become twisted (negative area) in the second record (recycling)!')
+        (idxFU,) = np.where(zareas < 0.)
+        nFU = len(idxFU)
+        print('       => '+str(nFU)+' of such quads...')
+        print('       => calling `CancelQuadNegArea()` !')
+        #
+        xPxy2, vPids2, vTime2, xQpnts2, vQnam2, idxQk, idxPk = CancelQuadNegArea( xPxy2, vPids2, vTime2, xQpnts2, vQnam2 )
+        #
+        (nbP,_), (nbQ,_) = np.shape(xPxy2), np.shape(xQpnts2)
+        if nbQo-nbQ != nFU:
+            print('ERROR [QuadMesh2Rec()]: `nbQo-nbQ != nFU` (Areas) !'); exit(0)
+        #
+        print('    * '+str(nbQo-nbQ)+' quads in second records had to be supressed because of negative area!!!')
+        print('       => cancelling the same quads at 1st record as well!')
+        xPxy1, vPids1, vTime1, xQpnts1, vQnam1, _ = KeepSpcfdQuads( idxQk, xPxy1, vPids1, vTime1, xQpnts1, vQnam1 )
+        ifix+=1
+    #
+    del zQcoor, zareas
+
+    # Fix #2: here too, we must ensure that no quadrangle bears too much time inconsitency across vertices:
+    if corigin == 'RGPS':
+        nbQo,nbPo = nbQ,nbP
+        # Check if time deviation accros the 4 vertices of a quadrangle is too large, and cancel it if so...
+        xPxy2, vPids2, vTime2, xQpnts2, vQnam2, idxQk, idxPk = CancelQuadVrtcTDev( xPxy2, vPids2, vTime2, xQpnts2, vQnam2,
+                                                                                    cfg.rc_t_dev_cancel, mode=mode_ctl_vrtc )
+        (nbP,_), (nbQ,_) = np.shape(xPxy2), np.shape(xQpnts2)
+        if nbQ<nbQo:
+            print('    * '+str(nbQo-nbQ)+' quads in second records had to be supressed because of vertices time inconsistencies!!!')
+            print('       => cancelling the same quads at 1st record as well!')
+            xPxy1, vPids1, vTime1, xQpnts1, vQnam1, _ = KeepSpcfdQuads( idxQk, xPxy1, vPids1, vTime1, xQpnts1, vQnam1 )
+            ifix+=1
+
+    # Conversion to the `Quadrangle` class (+ we change IDs from triangle world [0:nT] to that of quad world [0:nQ]):
+    if ifix>0:
+        QUADS1 = Quadrangle( xPxy1, xQpnts1, vPids1, vTime1, vQnam1, date=cdats, origin=corigin, reskm_nmnl=reskm )
+    QUADS2     = Quadrangle( xPxy2, xQpnts2, vPids2, vTime2, vQnam2, vQIDs=vQIDs2, date=cdats, origin=corigin, reskm_nmnl=reskm )
+
+    if QUADS1.nP!=nbP or QUADS1.nQ!=nbQ or QUADS2.nP!=nbP or QUADS2.nQ!=nbQ:
+        print('ERROR [QuadMesh2Rec()]: problem in the final number of quads and points!!!'); exit(0)
+    print('\n *** Finally, we have '+str(nbQ)+' quadrangles out of '+str(nbP)+' points!\n')
+
+    k1 = QuadStat( 0, QUADS1, resolkm=reskm, tolArea=cfg.rc_maxDevMeanAreaQuads )
+    k2 = QuadStat( 1, QUADS2, resolkm=reskm, tolArea=cfg.rc_maxDevMeanAreaQuads )
+
+    return QUADS1, QUADS2
+
+
+
+def DeformationFromQuads( QUA1, QUA2, time_dev_max, quality_mode, lChckTimeRec2=True, idebug=0 ):
+    '''
+       Computes the deformation rates (divergence, maximum shear, total deformation) on the quadrangles
+       followed between 2 records. This is the code of the `__main__` of `deformation.py`, moved here
+       without any change in the logic (plots and the optional export of the quads for `sitrack` stay
+       in the scripts), plus:
+        * the time interval `dt` between the 2 records is also returned for each quad,
+        * the option `lChckTimeRec2`.
+
+       `config.initialize(mode)` and `config.updateConfig4Scale(reskm, mode)` must have been called by the
+       caller before (they set all the `cfg.*` values used here).
+
+       Input:
+        * QUA1, QUA2:   `Quadrangle` objects at the 1st and 2nd record (from `QuadMesh2Rec()`)
+        * time_dev_max: max time deviation of a point from the mean time of all the points of a record [s]
+                        (before, given as argument of `deformation.py` by `do3ComputeDef_mp.sh`)
+        * quality_mode: 'rgps', 'model', ... (deformations out of `[cfg.rc_MinDef,cfg.rc_MaxDef]` are
+                        removed in the RGPS modes)
+        * lChckTimeRec2: True  => (old behavior) the time check against `time_dev_max` is done at both records
+                         False => only at the 1st record: needed with a wide window of accepted `dt` between
+                                  the 2 positions of a buoy (like 64h-100h), where the 2nd-record times are spread
+                                  on purpose (~72h and ~94h successors), and the check would stop the batch
+       Returns:
+        * a dictionary with the same content as the `npz/DEFORMATIONS_*.npz` file of `deformation.py`
+          (keys: time, date, Npoints, Xc, Yc, X4, Y4, divergence, shear, total, quadArea, origin, reskm_nmnl),
+          plus `dt`: (Npoints) time interval between the 2 records for each quad (mean over its 4 vertices) [s]
+    '''
+    from .     import config as cfg
+    from .util import epoch2clock as e2c, CheckTimeConsistencyQuads
+
+    nP1,nQ1 = QUA1.nP,QUA1.nQ
+    print('        =>  '+str(nQ1)+' Quads constructed on '+str(nP1)+' points.')
+    nP2,nQ2 = QUA2.nP,QUA2.nQ
+    print('        =>  '+str(nQ2)+' Quads constructed on '+str(nP2)+' points.')
+
+    # Have a look at the times of all points and get the actual mean time for each record:
+    # (the time check that stops the batch is only done at the 2nd record if `lChckTimeRec2`)
+    rTm1, rStD1 = CheckTimeConsistencyQuads(1, QUA1, time_dev_max, iverbose=idebug)
+    if lChckTimeRec2:
+        rTm2, rStD2 = CheckTimeConsistencyQuads(2, QUA2, time_dev_max, iverbose=idebug)
+    else:
+        rTm2 = np.mean(QUA2.PointTime) ; # same mean time as computed in `CheckTimeConsistencyQuads()`
+
+    itimeC = int( 0.5*(rTm1+rTm2) )
+    ctimeC = e2c(itimeC)
+    print('\n *** Deformations will be calculated at about: '+ctimeC+'\n')
+    rdt = rTm2 - rTm1
+
+    reskm, reskm2 = QUA1.reskm_nmnl, QUA2.reskm_nmnl
+    if reskm != reskm2:
+        print('ERROR [DeformationFromQuads()]: quads do not have the same nominal resolution in the 2 records:',reskm, reskm2); exit(0)
+    print('\n *** Nominal resolution for the Quads in both records =',reskm,'km')
+
+    corigin = QUA1.origin
+
+    print(' *** Min and max deformation allowed:',cfg.rc_MinDef, cfg.rc_MaxDef,' days^-1 !')
+    if not cfg.lc_accurate_time:
+        print(' *** Time step to be used: `dt` = '+str(round(rdt,2))+' = '+str(round(rdt/cfg.rc_day2sec,2))+' days')
+
+    # The Quads we retain, i.e. those who exist in both records:
+    vnm, idxK1, idxK2 = np.intersect1d( QUA1.QuadNames, QUA2.QuadNames, assume_unique=True, return_indices=True )
+
+    if nQ1 == nQ2:
+        print('\n *** Great! Both records have the same number of Quads!!!')
+        nQ = nQ1
+    else:
+        print('\n [WARNING]: the 2 records do not have the same number of Quads!!!')
+        nQ = len(vnm) ; # also = len(vidx*)
+        znm, zidx1, zidx2 = np.intersect1d( QUA1.QuadIDs, QUA2.QuadIDs, assume_unique=True, return_indices=True )
+        nQ2 = len(znm)
+        if nQ!=nQ2 or np.sum(zidx1-idxK1)!=0 or np.sum(zidx2-idxK2)!=0:
+            print('ERROR [DeformationFromQuads()]: we do not get the same info based on Quad names and Quad Ids !!!'); exit(0)
+        #
+    print('       => there are '+str(nQ)+' Quads common to the 2 records!\n')
+
+    # Time of the 4 vertices of each quad at the 2 records, and time interval between the 2 records.
+    # Times of a given buoy must not be the same in the 2 records:
+    zTime1 = QUA1.MeshVrtcPntTime()[idxK1,:]
+    zTime2 = QUA2.MeshVrtcPntTime()[idxK2,:]
+    zdT = zTime2-zTime1
+    if np.any(zdT==0.):
+        print('ERROR [DeformationFromQuads()]: time for some buoys is the same in the 2 records!'); exit(0)
+    # New: time interval between the 2 records for each quad (mean over its 4 vertices, which agree
+    # within `cfg.rc_t_dev_cancel`) [s], so that the results can later be selected or compared by `dt`:
+    zdtQ = np.mean( zdT, axis=1 )
+    del zdT
+
+    # Coordinates of the 4 points of quadrangles for the 2 consecutive records:
+    zXY1 = QUA1.MeshPointXY[idxK1,:,:].copy() ; #  km !
+    zXY2 = QUA2.MeshPointXY[idxK2,:,:].copy() ; #  km !
+
+    # Computation of partial derivative of velocity vector constructed from the 2 consecutive positions:
+    if cfg.lc_accurate_time:
+        zX, zY, zU, zV, zdUdxy, zdVdxy, zAq = PDVfromPos( 1, zXY1, zXY2, QUA1.area()[idxK1], QUA2.area()[idxK2],
+                                                          xtime1=zTime1, xtime2=zTime2, iverbose=idebug )
+    else:
+        zX, zY, zU, zV, zdUdxy, zdVdxy, zAq = PDVfromPos( rdt, zXY1, zXY2, QUA1.area()[idxK1], QUA2.area()[idxK2],
+                                                          iverbose=idebug )
+    del zXY1, zXY2, zTime1, zTime2, zU, zV
+    # zX, zY => positions  of the 4 vertices at center of time interval!
+    #   zAq  => Quad area used in the estimation of `zdUdxy, zdVdxy` !
+
+    # Coordinates of barycenter of Quads at center of time interval:
+    zXc = np.mean( zX[:,:], axis=1 )
+    zYc = np.mean( zY[:,:], axis=1 )
+
+    # Divergence aka SigmaI:
+    zdiv = DivPDV(zdUdxy, zdVdxy)
+
+    # `Maximum Shear Strain Rate`**2:
+    zshr2 = Shear2PDV(zdUdxy, zdVdxy )
+    del zdUdxy, zdVdxy
+
+    (nD,) = np.shape(zdiv)
+    if  nQ != nD:
+        print('ERROR [DeformationFromQuads()]: `Q != nD` !!!'); exit(0)
+    if  np.shape(zshr2) != (nD,):
+        print('ERROR [DeformationFromQuads()]: `np.shape(zdiv) != np.shape(zshr2)` !!!'); exit(0)
+
+    # Maximum Shear Strain Rate aka SigmaII:
+    zshr = np.sqrt(zshr2)
+
+    # Total deformation rate:
+    ztot = np.zeros(nD)
+    ztot[:] = np.sqrt( zdiv[:]*zdiv[:] + zshr2[:] )
+    del zshr2
+
+    # Non-realistic / error extreme values in computed deformation (RGPS modes only):
+    if quality_mode in ['rgps','rgps_map','rgps_track']:
+        ztotdm1 = ztot*cfg.rc_day2sec ; # same but in days^-1 !
+        # Mind: `rc_MinDef` & `rc_MaxDef` are mode-dependant !
+        lNeedClean = np.any( (ztotdm1 < cfg.rc_MinDef) | (ztotdm1 > cfg.rc_MaxDef) )
+        if lNeedClean:
+            (idxKeep,) = np.where( (ztotdm1 >= cfg.rc_MinDef) & (ztotdm1 <= cfg.rc_MaxDef) )
+            nDn = len(idxKeep)
+            if nDn < nD:
+                print('\n *** EXCLUDING '+str(nD-nDn)+' deformation points (quads) because of excessively small deformation rate! (because mode='+quality_mode+')')
+                zdiv = zdiv[idxKeep]
+                zshr = zshr[idxKeep]
+                ztot = ztot[idxKeep]
+                zXc  =  zXc[idxKeep]
+                zYc  =  zYc[idxKeep]
+                zAq  =  zAq[idxKeep]
+                zdtQ = zdtQ[idxKeep]
+                nD   = nDn
+                zX   = zX[idxKeep,:]
+                zY   = zY[idxKeep,:]
+        else:
+            print('\n *** Great! No extreme deformation values were found!')
+        del ztotdm1
+        print('        =>  '+str(nD)+' Quads left.')
+
+    # Same content as the `npz/DEFORMATIONS_*.npz` file of `deformation.py`, plus `dt`:
+    return { 'time':itimeC, 'date':ctimeC, 'Npoints':nD, 'Xc':zXc, 'Yc':zYc, 'X4':zX, 'Y4':zY,
+             'divergence':zdiv, 'shear':zshr, 'total':ztot, 'quadArea':zAq, 'origin':corigin,
+             'reskm_nmnl':reskm, 'dt':zdtQ }
+
+
+
+def lIntersect2Quads( pQxy1, pQxy2 ):
+    '''
+       (Moved from `gatherSlctBatch.py`, unchanged)
+       * pQxy1: cartesian coordinates of a quad, shape = (4,2)
+       * pQxy2: cartesian coordinates of another quad, shape = (4,2)
+
+       => will return true if the 2 quads intersect each other, and the area of their intersection
+    '''
+    from shapely.geometry import Polygon
+    #
+    (n4,n2) = np.shape(pQxy1)
+    if n4!=4 or n2!=2:
+        print('ERROR [lIntersect2Quads()]: wrong shape for `pQxy1` !'); exit(0)
+    if np.shape(pQxy2) != (n4,n2):
+        print('ERROR [lIntersect2Quads()]: wrong shape for `pQxy2` !'); exit(0)
+    #
+    zP1 = Polygon( [ (pQxy1[i,0],pQxy1[i,1]) for i in range(4) ] )
+    zP2 = Polygon( [ (pQxy2[i,0],pQxy2[i,1]) for i in range(4) ] )
+    #
+    return zP1.intersects(zP2), zP1.intersection(zP2).area
+
+
+
+def lOverlapAnyOtherQuad( pQxy, pQA, pMQxy, pMQA, frac_overlap=0.1, iverbose=0 ):
+    '''
+       (Moved from `gatherSlctBatch.py`, unchanged, except the unused argument `scale` that is removed)
+       * pQxy:  cartesian coordinates of 1 quad, shape = (4,2)
+       * pQA:   area of this quad (km^2)
+       * pMQxy: cartesian coordinates of a group of quads, shape = (nq,4,2)
+       * pMQA:  area of a group of quads, shape = (nq) (km^2)
+
+       => will return true if the quad `pQxy` overlaps partially (or completely) at least 1 quad of `pMQxy` !
+          ==> to be considered an overlap, the intersection area of the 2 quads must be
+              > frac_overlap * (the largest of the 2 areas)
+    '''
+    (n4,n2) = np.shape(pQxy)
+    if n4!=4 or n2!=2:
+        print('ERROR [lOverlapAnyOtherQuad()]: wrong shape for `pQxy` !'); exit(0)
+    (nq,n4,n2) = np.shape(pMQxy)
+    if n4!=4 or n2!=2:
+        print('ERROR [lOverlapAnyOtherQuad()]: wrong shape for `pMQxy` !'); exit(0)
+    (iq,) = np.shape(pMQA)
+    if iq!=nq:
+        print('ERROR [lOverlapAnyOtherQuad()]: wrong shape for `pMQA` !'); exit(0)
+
+    if iverbose>0: print(' *** [lOverlapAnyOtherQuad()]: we have',nq,'quads to test against...')
+    #
+    lovrlp = False
+    for jq in range(nq):
+        li, zAi = lIntersect2Quads( pQxy, pMQxy[jq,:,:] )
+        if li:
+            znmnl_area = max( pQA, pMQA[jq] )
+            if zAi<0.:
+                print('ERROR [lOverlapAnyOtherQuad()]: negative intersection area!'); exit(0)
+            if zAi/znmnl_area > frac_overlap:
+                lovrlp = True
+                break
+    #
+    return lovrlp
+
+
+
+def SelectNonOverlapQuads( pDefs, reskm ):
+    '''
+       For one batch, puts together the deformations obtained with several sub-sampling radii `rd_ss`
+       (several "realisations" of the coarsening): keeps all the quads of the realisation that has the most
+       quads (the "winner"), then adds the quads of the other realisations that do not overlap too much
+       (`cfg.rcFracOverlapOK`) any quad already kept. This is the code of the `__main__` of
+       `gatherSlctBatch.py`, moved here without any change in the logic (plots stay in the scripts),
+       working on the dictionaries returned by `DeformationFromQuads()` instead of the `DEFORMATIONS_*.npz` files.
+
+       `config.updateConfig4Scale(reskm, ...)` must have been called by the caller before (`cfg.rcFracOverlapOK`).
+
+       Input:
+        * pDefs: list of `(rd_ss, dDef)`, `dDef` being the dictionary returned by `DeformationFromQuads()`
+                 for this batch with the sub-sampling radius `rd_ss` [km]
+        * reskm: nominal scale [km]
+       Returns:
+        * a dictionary with the same keys as `DeformationFromQuads()` (so same content as the old
+          `DEFORMATIONS_*_SLCT<reskm>km.npz` file, plus `dt`), or `None` if `pDefs` is empty
+    '''
+    from . import config as cfg
+
+    nbF = len(pDefs)
+    if nbF==0:
+        return None
+    print('\n *** IMPORTANT: `rcFracOverlapOK` to be used for '+str(reskm)+':', cfg.rcFracOverlapOK, '\n')
+
+    # Same order as the old script: it sorted the files on the string "<rd_ss>-<reskm>km.npz"
+    # (string order, not numerical order, kept so that the results are identical):
+    ccr  = [ str(int(rdss))+'-'+str(reskm)+'km.npz' for (rdss,_) in pDefs ]
+    zord = np.argsort(ccr)
+    vsubRes = np.array( [ int(pDefs[i][0]) for i in zord ], dtype=int ) ; # coarsifying resolution
+    lDefs   = [ pDefs[i][1] for i in zord ]
+
+    # Number of deformation quadrangles of each realisation:
+    kNbPoints = np.array( [ int(dd['Npoints']) for dd in lDefs ], dtype=int )
+    for kf in range(nbF):
+        print('\n  # Realisation '+str(vsubRes[kf])+'km => '+str(kNbPoints[kf])+' deformation quads!')
+
+    # Indices of realisations we keep at the end, and for each of them the indices of quads to retain:
+    idxF2K   = []
+    idxF_Q2K = []
+
+    # Winner: the realisation with the most quads; if several, the one with `rd_ss` closest to the default one:
+    kw = np.argmax(kNbPoints)
+    Nmax = kNbPoints[kw]
+    (idxmax,) = np.where(kNbPoints==Nmax)
+    nn = len(idxmax)
+    if nn>1:
+        (idxSckm,) = np.where( cfg.rcV_sckm == int(reskm) )
+        zdss = cfg.rcV_d_ss[idxSckm]
+        ki = np.argmin( np.abs(vsubRes[idxmax] - zdss ) )
+        kw = idxmax[ki]
+    Nmax = kNbPoints[kw]
+    print(' *** Winner is at index:',kw,'(',Nmax,'points),',vsubRes[kw],'km,',nn,'realisations with this number of points.')
+    #
+    idxF2K.append(kw)
+    idxF_Q2K.append( np.arange(Nmax, dtype=int) )
+
+    # The "in use" quads coordinates array:
+    nQmaxF = nbF*Nmax ; # the ever max number of gathered quads we can expect
+    zInUseXY = np.zeros((nQmaxF,4,2)) - 9999.
+    zInUseAa = np.zeros((nQmaxF))     - 9999. ; # Area of quad in km
+    zmsk     = np.zeros( nQmaxF , dtype='i1' )
+
+    # 1/ Keep all the quads of the winner:
+    zInUseXY[0:Nmax,:,0], zInUseXY[0:Nmax,:,1] = lDefs[kw]['X4'], lDefs[kw]['Y4']
+    zInUseAa[0:Nmax] = lDefs[kw]['quadArea']
+    zmsk[0:Nmax] = 1
+    knxt = Nmax
+
+    # 2/ Add the quads of the other realisations that do not overlap too much the quads already kept:
+    for kf in range(nbF):
+        if kf != kw:
+            zX4, zY4 = lDefs[kf]['X4'], lDefs[kf]['Y4']
+            zAa = lDefs[kf]['quadArea']
+            (nQ,_) = np.shape(zX4)
+            print('\n *** Realisation '+str(vsubRes[kf])+'km: ',nQ,'quads...')
+            icpt = 0
+            idxQ2K = []
+            for jQ in range(nQ):
+                zQxy = np.array([zX4[jQ,:],zY4[jQ,:]]).T ; # shape = (4,2)  (1 quad => x,y coordinates for 4 points)
+                zQAa =           zAa[jQ]
+                if not lOverlapAnyOtherQuad( zQxy, zQAa, zInUseXY[:knxt,:,:], zInUseAa[:knxt],
+                                             frac_overlap=cfg.rcFracOverlapOK ):
+                    # Same as the old script: only the coordinates of the newly selected quad are stored,
+                    # its area stays at -9999 in `zInUseAa` (so the overlap test with it uses the area of the
+                    # other quad only):
+                    zInUseXY[knxt,:,:] = zQxy[:,:]
+                    zmsk[knxt] = 1
+                    if icpt==0:
+                        idxF2K.append(kf) ; # at least 1 quad selected, we keep this realisation!
+                    idxQ2K.append(jQ)
+                    icpt += 1
+                    knxt += 1
+            idxQ2K = np.array(idxQ2K, dtype=int)
+            if len(idxQ2K)>0:
+                print('     => '+str(len(idxQ2K))+' quads selected!' )
+                idxF_Q2K.append( idxQ2K )
+
+    nQtot = np.sum(zmsk)
+    print('\n\n   ### SUMMARY ###\n    At the end we selected '+str(nQtot)+' quads!')
+    qcpt = 0
+    for jf in range(len(idxF2K)):
+        print('    - realisation '+str(vsubRes[idxF2K[jf]])+'km => '+str(len(idxF_Q2K[jf]))+' quads kept')
+        qcpt += len(idxF_Q2K[jf])
+    if qcpt != nQtot:
+        print('ERROR [SelectNonOverlapQuads()]: something went wrong! `qcpt != nQtot`'); exit(0)
+
+    # Put together the retained quads of the retained realisations (in this order):
+    dOut = { 'Npoints':nQtot, 'origin':lDefs[kw]['origin'], 'reskm_nmnl':lDefs[kw]['reskm_nmnl'] }
+    for ck in ['Xc','Yc','X4','Y4','divergence','shear','total','quadArea','dt']:
+        dOut[ck] = np.concatenate( [ lDefs[idxF2K[jf]][ck][idxF_Q2K[jf]] for jf in range(len(idxF2K)) ], axis=0 )
+    # Date from the first retained realisation (the winner), as in the old script:
+    dOut['time'], dOut['date'] = lDefs[kw]['time'], lDefs[kw]['date']
+    return dOut

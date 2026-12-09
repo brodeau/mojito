@@ -25,6 +25,7 @@ def initialize( mode='model' ):
     from os import environ
     #    
     global rc_day2sec, nc_min_buoys_in_batch, nc_forced_batch_length, nc_min_cnsctv, rc_dev_dt_Nmnl, nc_min_buoys_in_batch
+    global rc_dt_pair_min, rc_dt_pair_max
     global data_dir
     global lc_drop_overlap, rc_Dtol_km
     global rc_Tang_min, rc_Tang_max
@@ -51,6 +52,21 @@ def initialize( mode='model' ):
     if mode in ['rgps_map']:
         nc_MinDistFromLand  = 50. ; # how far from the nearest coast should our buoys be? [km]
         rc_dev_dt_Nmnl = 24*3600  ; # lolo 2024 !
+
+    # Window of accepted time intervals `dt` between the 2 positions of a buoy (pair of records) [s]:
+    # the next position is accepted if `rc_dt_pair_min < dt < rc_dt_pair_max` (and, if several, the one
+    # closest to the nominal 3 days `dt0_RGPS` is used). Only used by the new single-script pipeline
+    # (`ScanBatchesRGPS()`), the old scripts still use `dt0_RGPS +- rc_dev_dt_Nmnl`.
+    # In RGPS data (1996-1997) the time between 2 consecutive positions of a buoy has 2 sharp peaks:
+    # 72h (~52% of the pairs) and ~94h (~19%). The old window, 72h +- 6h, rejected all the ~94h pairs
+    # (about 28% of the usable pairs). The window 64h-100h keeps both peaks.
+    # => to reproduce the old chain exactly, use `rc_dt_pair_min,rc_dt_pair_max = 66h,78h`.
+    rc_dt_pair_min =  64*3600
+    rc_dt_pair_max = 100*3600
+    if mode in ['xlose','rgps_map']:
+        # These modes used a wider tolerance (+-24h) around 72h, kept as it was:
+        rc_dt_pair_min =  48*3600
+        rc_dt_pair_max =  96*3600
         
     lc_drop_overlap = False ; # Because this is done in Quad generation...
     rc_Dtol_km = 5. # (if lc_drop_overlap) tolerance distance in km below which we cancel 1 of the 2 buoys! => for both `l_drop_tooclose` & `lc_drop_overlap`
@@ -67,7 +83,9 @@ def initialize( mode='model' ):
     if data_dir==None:
         print('\n ERROR: Set the `DATA_DIR` environement variable!\n'); exit(0)
 
-    fdist2coast_nc = data_dir+'/data/'+fn_file_dist2coast
+    # `DATA_DIR` is the folder that directly holds `dist2coast/`, `RGPS_Kwok_98/` (and the model data like `NANUK4/`).
+    # (Before, an extra `/data` was added here, while the model chains used `DATA_DIR` without it.)
+    fdist2coast_nc = data_dir+'/'+fn_file_dist2coast
 
 
     #                     10   20   40     80    160   320    640
@@ -322,3 +340,37 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
         if ltalk: print('\n *** `rc_t_dev_cancel` updated to ',rc_t_dev_cancel/3600,'hours!')
 
     return 0
+
+
+
+def TimeDevMaxBatch( dtbin_h, reskm ):
+    '''
+       Max time deviation [s] of a point from the mean time of all the points of a batch record,
+       used when the 2-record cloud of each batch is built (`rgps.BatchCloud2Rec()`).
+       This rule was hidden in `TEST_rgps/do0ScanBatches.sh` (argument passed to `01_selection_xy.py`):
+        * large scales (>=50 km) with wide time bins (>=72h): 2/3 of the bin width (bash integer division, in hours)
+        * otherwise: about half the bin width, `floor(dtbin/2.01)` (default of `01_selection_xy.py`)
+       * dtbin_h: width of the time bins [hours]
+       * reskm:   nominal scale [km]
+    '''
+    from math import floor
+    if reskm>=50 and dtbin_h>=72:
+        return ( (dtbin_h*2)//3 )*3600
+    else:
+        return floor( (dtbin_h*3600)/2.01 )
+
+
+def TimeDevMaxDef( dtbin_h, reskm ):
+    '''
+       Max time deviation [s] of a point from the mean time of all the points of a quad mesh,
+       used when the deformations are computed (`geomesh.DeformationFromQuads()`).
+       This rule was hidden in `TEST_rgps/do3ComputeDef_mp.sh` (3rd argument passed to `deformation.py`):
+        * large scales (>=50 km) with wide time bins (>=72h): the bin width
+        * otherwise: 2/3 of the bin width (computed as `dtbin*3600/2*20/15` with bash integer divisions)
+       * dtbin_h: width of the time bins [hours]
+       * reskm:   nominal scale [km]
+    '''
+    if reskm>=50 and dtbin_h>=72:
+        return dtbin_h*3600
+    else:
+        return ( ( (dtbin_h*3600)//2 )*20 )//15

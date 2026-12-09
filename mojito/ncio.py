@@ -12,7 +12,9 @@ from .util import chck4f, epoch2clock, ConvertGeo2CartesianNPSkm
 
 tunits_default = 'seconds since 1970-01-01 00:00:00'
 
-list_required_var_RGPS = [ 'index', 'x', 'y', 'lon', 'lat', 'time', 'idstream', 'streams' ]
+# Variables that must be in an RGPS input file. `x`,`y` [km] and `idstream` (+ dimension `streams`) are optional
+# (the `*_traj.nc4` files do not have them): `LoadDataRGPS()` then computes `x`,`y` from `lat`,`lon`:
+list_required_var_RGPS = [ 'index', 'lon', 'lat', 'time' ]
 
 FillValue = -9999.
 
@@ -37,7 +39,10 @@ def SaveRGPStoNC( ncFile, ptime, pIDs, pykm, pxkm, plat, plon, pqual=[], Nstrm=N
         lat    = ds.createVariable("lat", "f8", ("points",), zlib=True, complevel=9)
         index  = ds.createVariable("index", "long", ("points",), zlib=True, complevel=9)
         if ldoQual:
-            qual   = ds.createVariable("q_flag", "byte", ("points",), zlib=True, complevel=9)
+            # `q_flag` is stored as UNSIGNED bytes ("u1", 0-255), as in the original Kwok `.mat` files (`uint8`).
+            # Before, it was stored as a signed "byte" (-128..127), so all values above 127 wrapped around
+            # to negative values (v -> v-256). (Existing files can be fixed with `util/fix_qflag_nco.sh`.)
+            qual   = ds.createVariable("q_flag", "u1", ("points",), zlib=True, complevel=9)
         if ldoStream:
             idstream = ds.createVariable("idstream", "byte", ("points",), zlib=True, complevel=9)
             streams = ds.createVariable("streams", "byte", ("streams",) )
@@ -113,8 +118,12 @@ def LoadDataRGPS( cfile, iverbose=0 ):
 
         nP = id_in.dimensions['points'].size
         if iverbose>0: print('\n *** Total number of points in the file = ', nP)
-        nS = id_in.dimensions['streams'].size
-        if iverbose>0: print('\n *** Total number of streams in the file = ', nS)
+        # Number of streams, only if the file has them (they are not used for the deformation):
+        lStreams = ( 'streams' in list_dim ) and ( 'idstream' in list_var )
+        nS = 0
+        if lStreams:
+            nS = id_in.dimensions['streams'].size
+            if iverbose>0: print('\n *** Total number of streams in the file = ', nS)
 
         # Time records:
         ctunits = id_in.variables['time'].units
@@ -123,9 +132,11 @@ def LoadDataRGPS( cfile, iverbose=0 ):
             exit(0)
         ztime = id_in.variables['time'][:]
 
-        # Coordinates:
-        zx    = id_in.variables['x'][:]
-        zy    = id_in.variables['y'][:]
+        # Coordinates: `x`,`y` are read only if the file has both, otherwise they are computed below:
+        lXY = ( 'x' in list_var ) and ( 'y' in list_var )
+        if lXY:
+            zx    = id_in.variables['x'][:]
+            zy    = id_in.variables['y'][:]
         zlon  = id_in.variables['lon'][:]
         zlat  = id_in.variables['lat'][:]
 
@@ -133,9 +144,17 @@ def LoadDataRGPS( cfile, iverbose=0 ):
         kBIDs    = np.zeros(nP, dtype=int)
         kBIDs[:] = id_in.variables['index'][:]
 
-        # Buoy stream:
-        kStrm    = np.zeros(nP, dtype='i1')
-        kStrm[:] = id_in.variables['idstream'][:]
+        # Buoy stream, only if the file has them (-1 for all points otherwise):
+        kStrm    = np.zeros(nP, dtype='i1') - 1
+        if lStreams:
+            kStrm[:] = id_in.variables['idstream'][:]
+
+    # No `x`,`y` in the file: compute them [km] from `lat`,`lon` with the North Polar Stereographic
+    # projection of RGPS (`lat0=70`, `lon0=-45`). Done before the longitudes are moved to [0:360]
+    # (the projection does not care, but this way we use exactly what is in the file):
+    if not lXY:
+        print('   * [LoadDataRGPS()]: no `x`,`y` in the file => computing them from `lat`,`lon` (RGPS North Polar Stereographic projection)')
+        zy, zx = ConvertGeo2CartesianNPSkm( np.ma.getdata(zlat), np.ma.getdata(zlon) )
 
     zlon[:] = np.mod(zlon, 360.) ; # Longitudes in the [0:360] frame...
 
@@ -545,3 +564,57 @@ def ModelFileTimeInfo( fModelNc, iverbose=0 ):
     #
     return Nt, ztime, idate0, idateN, nconf, nexpr
 
+
+
+
+def SaveDefFiles( cd_out, pDefs, dtbin_h, reskm, corigin='RGPS' ):
+    '''
+       Puts together the deformations of all the batches and saves them into the 3 files used by the
+       PDF and scaling scripts: `def_SHR_*`, `def_DIV_*` and `def_TOT_*`. This is the code of the
+       `__main__` of `gatherDef.py`, moved here without any change in the logic, working on the
+       dictionaries returned by `DeformationFromQuads()` or `SelectNonOverlapQuads()` instead of files.
+       New: the time interval `dt` [s] between the 2 records of each quad is also saved (`dt_point`).
+
+       * cd_out:  folder where to save the files
+       * pDefs:   list of the deformation dictionaries, one per batch, in batch order
+       * dtbin_h: width of the time bins used to find the batches [hours]
+       * reskm:   nominal scale [km]
+       Returns: the 3 file names
+    '''
+    from . import config as cfg ; # `cfg.rc_day2sec` is set by `config.initialize()`, called by the caller before
+
+    nbFiles = len(pDefs)
+    if nbFiles<1:
+        print('ERROR [SaveDefFiles()]: no deformation to save!'); exit(0)
+
+    kiDate    = np.array( [ int(dd['time'])    for dd in pDefs ], dtype=int ) ; # date at which deformations were calculated
+    kNbPoints = np.array( [ int(dd['Npoints']) for dd in pDefs ], dtype=int ) ; # number of points of each batch
+    for dd in pDefs:
+        if int(dd['reskm_nmnl']) != int(reskm):
+            print('ERROR [SaveDefFiles()]: spatial scale (km) does not match that found in deformations!'); exit(0)
+    nP = np.sum(kNbPoints)
+    print('  ==> Total number of points:', nP)
+
+    # Put the batches one after the other, rates in day^-1:
+    ZDiv = np.concatenate( [ cfg.rc_day2sec*dd['divergence'] for dd in pDefs ] ) ; # day^-1
+    Zshr = np.concatenate( [ cfg.rc_day2sec*dd['shear']      for dd in pDefs ] ) ; # day^-1
+    Ztot = np.concatenate( [ cfg.rc_day2sec*dd['total']      for dd in pDefs ] ) ; # day^-1
+    ZAqd = np.concatenate( [            dd['quadArea']   for dd in pDefs ] ) ; # km^2
+    Zdtp = np.concatenate( [            dd['dt']         for dd in pDefs ] ) ; # s
+    Zdat = np.concatenate( [ np.zeros(kNbPoints[kf], dtype=int)+kiDate[kf] for kf in range(nbFiles) ] )
+
+    dtbin = int(dtbin_h)
+    cfroot = corigin+'_dt'+str(dtbin)+'_'+str(reskm)+'km'
+
+    # Save it for the scaling and PDFs to come (same content as before, plus `dt_point`):
+    lfout = []
+    for cvar, cname, ckey, zarr in [ ('SHR','shear','xshr',Zshr), ('DIV','divergence','xdiv',ZDiv),
+                                     ('TOT','shear','xtot',Ztot) ]:
+        # (`name='shear'` for `def_TOT_*` too: kept as it was in `gatherDef.py`)
+        cf = cd_out+'/def_'+cvar+'_'+cfroot+'.npz'
+        print(' *** Saving: '+cf)
+        np.savez_compressed( cf, name=cname, origin=corigin, Nbatch=nbFiles, dates_batch=kiDate,
+                             reskm_nmnl=reskm, dtbin=dtbin, Np=nP, quadArea=ZAqd, dates_point=Zdat,
+                             dt_point=Zdtp, **{ckey:zarr} )
+        lfout.append(cf)
+    return lfout

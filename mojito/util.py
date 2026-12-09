@@ -619,3 +619,68 @@ def CancelTooClose( krec, rdkm, plat, plon, pmsk, NbPass=2, iverbose=0 ):
     return nBn, idx_keep
 
 
+
+
+
+# Object that carries a cloud of points (buoys) known at 2 records, in memory.
+# It replaces the `SELECTION_*.nc` files (written by `ncSaveCloudBuoys()` and read back by
+# `LoadNCdataMJT(..., lmask=True, lGetTimePos=True, convention='F')`) of the old chain of scripts:
+# its arrays have the same shapes, the same 'F' convention and the same content as what
+# `LoadNCdataMJT()` returns, so the functions that follow can use it in place of the file.
+from dataclasses import dataclass
+
+@dataclass
+class Cloud2R:
+    vdate:  np.ndarray ; # (2,)       int:   "mean" date of each record [s, UNIX epoch time]
+    vIDs:   np.ndarray ; # (nP,)      int:   ID of each point (buoy)
+    xGC:    np.ndarray ; # (nP,2,2)   float: geographic coordinates [:,0,:]=lon [:,1,:]=lat, last axis = record
+    xXY:    np.ndarray ; # (nP,2,2)   float: cartesian coordinates  [:,0,:]=x   [:,1,:]=y [km], last axis = record
+    xmsk:   np.ndarray ; # (nP,2)     int8:  1 => point valid at this record, 0 => not valid
+    xtim:   np.ndarray ; # (nP,2)     int:   exact time of each point at each record [s, UNIX epoch time]
+    origin: str        ; # origin of the data, like 'RGPS'
+    cbatch: str        ; # name of the batch, like 'S000'
+
+    @property
+    def nP(self):
+        # Number of points in the cloud:
+        return len(self.vIDs)
+
+
+
+def CoarsifyCloud( pCLD, rd_ss ):
+    '''
+       Sub-samples ("coarsifies") a 2-record cloud of points so that the points kept are at least
+       `rd_ss` km apart at the 1st record; the same points (buoys) are kept at the 2nd record.
+       This is the code of the `__main__` of `coarsify_point_cloud.py`, moved here without any change in
+       the logic of the path that was used (its options `l_varying_dist2coast` and
+       `l_intermediate_randomization_big_scales` were set to `False`, so they are not moved).
+
+       Purpose: RGPS points are ~10 km apart; to build quadrangles of size ~L km (scale of the deformation),
+       the cloud is first sub-sampled with a radius `rd_ss` a bit smaller than L.
+
+       Input:
+        * pCLD:  a `Cloud2R` object (for example from `rgps.BatchCloud2Rec()`)
+        * rd_ss: radius of the sub-sampling [km]
+       Returns:
+        * a new `Cloud2R` object with only the points kept
+
+       Note: the old script wrote the result into a netCDF file (float32 positions, integer times) that the
+       next script read back. The input positions already come from such a file (or are rounded to float32
+       in the same way by `BatchCloud2Rec()`), so writing/reading them again would not change any value:
+       no extra rounding is needed here to get the same results as the old chain.
+    '''
+    # Number of valid points at each record, for information (same print as the old script):
+    print('    *  start and End dates => '+epoch2clock(pCLD.vdate[0])+' -- '+epoch2clock(pCLD.vdate[-1]),
+          ' | number of buoys =>',np.sum(pCLD.xmsk[:,0]), np.sum(pCLD.xmsk[:,1]))
+
+    # The sub-sampling is only done at the 1st record: the following record just uses the same buoys:
+    jr = 0
+    print('\n *** Applying spatial sub-sampling with radius: '+str(round(rd_ss,2))+'km for record jr=',jr)
+    NbPss, _, idxKeep = SubSampCloud( rd_ss, pCLD.xXY[:,:,jr] )
+    print('     => '+str(NbPss)+' points kept out of '+str(pCLD.nP))
+
+    # New cloud made of the points kept only (copies, so that the input cloud is not changed):
+    return Cloud2R( vdate=pCLD.vdate.copy(), vIDs=pCLD.vIDs[idxKeep].copy(),
+                    xGC=pCLD.xGC[idxKeep,:,:].copy(), xXY=pCLD.xXY[idxKeep,:,:].copy(),
+                    xmsk=pCLD.xmsk[idxKeep,:].copy(), xtim=pCLD.xtim[idxKeep,:].copy(),
+                    origin=pCLD.origin, cbatch=pCLD.cbatch )

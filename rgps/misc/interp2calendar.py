@@ -40,7 +40,7 @@ idebug = 0
 idebug_interp = 0
 iplot = 1          ; # show the result in figures?
 
-list_expected_var = [ 'index', 'lat', 'lon', 'q_flag', 'time' ]
+# (The list of variables required in the input file is now checked by `mjt.LoadDataRGPS()` itself)
 
 interp_1d = 1 ; # Time interpolation to fixed time axis: 0=> NN ; 1 => linear; 2 => akima
 
@@ -118,7 +118,7 @@ if __name__ == '__main__':
     #rdtA1 = rdt1 - 1.5*dt_bin
 
     # Open, inspect the input file and load raw data:
-    Np0, Ns0, vtime0, vYkm0, vXkm0, vlat0, vlon0, vBIDs0, vStrm0 = mjt.LoadDataRGPS( cf_in, list_expected_var )
+    Np0, Ns0, vtime0, vYkm0, vXkm0, vlat0, vlon0, vBIDs0, vStrm0 = mjt.LoadDataRGPS( cf_in )
 
     if idebug>0:
         rlat_min, rlat_max = np.min(vlat0), np.max(vlat0)
@@ -224,7 +224,7 @@ if __name__ == '__main__':
         cdata_dir = environ.get('DATA_DIR')
         if cdata_dir==None:
             print('\n ERROR: Set the `DATA_DIR` environement variable!\n'); exit(0)
-        fdist2coast_nc = cdata_dir+'/data/dist2coast/dist2coast_4deg_North.nc'
+        fdist2coast_nc = cdata_dir+'/dist2coast/dist2coast_4deg_North.nc' ; # `DATA_DIR` directly holds `dist2coast/` (no extra `/data`)
         vlon_dist, vlat_dist, xdist = mjt.LoadDist2CoastNC( fdist2coast_nc ) ; # load `distance to coast` data
         #
         print('\n *** Scanning to get rid of buoys too close to land (<'+str(int(MinDistFromLand))+' km)')

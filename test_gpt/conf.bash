@@ -73,6 +73,7 @@ case ${host} in
         exit
 esac
 
-export RGPS_DIR="${DATA_DIR}/data/RGPS_Kwok_98"
+# `DATA_DIR` is the folder that directly holds `RGPS_Kwok_98/`, `dist2coast/` and the model data (no extra `/data`):
+export RGPS_DIR="${DATA_DIR}/RGPS_Kwok_98"
 
 

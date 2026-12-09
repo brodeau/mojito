@@ -61,7 +61,7 @@ if __name__ == '__main__':
     cdata_dir = environ.get('DATA_DIR')
     if cdata_dir==None:
         print('\n ERROR: Set the `DATA_DIR` environement variable!\n'); exit(0)
-    fdist2coast_nc = cdata_dir+'/data/dist2coast/dist2coast_4deg_North.nc'
+    fdist2coast_nc = cdata_dir+'/dist2coast/dist2coast_4deg_North.nc' ; # `DATA_DIR` directly holds `dist2coast/` (no extra `/data`)
 
     for cd in ["npz","figs"]:
         if not path.exists('./'+cd): mkdir('./'+cd)    

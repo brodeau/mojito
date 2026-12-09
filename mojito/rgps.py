@@ -102,9 +102,13 @@ def LoadData4TimeRange( idate1, idate2, fRGPS, l_doYX=False ):
         return nPr, nBu, zIDsU, ztime0, zIDs0, zlat0, zlon0
 
 
-def ValidUpComingRecord( time_min, kidx, ptime0, pBIDs0, devdtNom=6*3600 ):
+def ValidUpComingRecord( time_min, kidx, ptime0, pBIDs0, devdtNom=6*3600, dtWin=None ):
     '''
         * time_min: date at the lower time bound of the considered time bin [s]
+        * dtWin:    optional (dt_min,dt_max) window [s] of accepted time intervals to the upcoming position:
+                    accepted if `dt_min < dt < dt_max`. If not given (old behavior), the window is
+                    `dt0_RGPS-devdtNom < dt < dt0_RGPS+devdtNom`. In both cases, if several positions are
+                    accepted, the one closest to `dt0_RGPS` is used.
         * kidx:     integer => the index that accesses the currently treated buoy in the `*0` original arrays like `ptime0` or `pBIDs0`!
         * ptime0:   unmasked original time array data
         * pBIDs0:   masked original array of IDs (it is masked outside the whole period of interest)
@@ -147,8 +151,14 @@ def ValidUpComingRecord( time_min, kidx, ptime0, pBIDs0, devdtNom=6*3600 ):
         idxT0 = idxBuoy[0]
         zt0   = ptime0[idxT0] ; # the first time position inside this bin
         ztUC  = zt0 + dt0_RGPS
-        ztR1  = ztUC - devdtNom ; # Reasonable lower time bond for successor point
-        ztR2  = ztUC + devdtNom ; # Reasonable upper time bond for successor point
+        # Reasonable lower and upper time bounds for the successor point: either from the given
+        # window `dtWin`, or (old behavior) symmetric around the nominal `dt0_RGPS`:
+        if dtWin:
+            ztR1  = zt0 + dtWin[0]
+            ztR2  = zt0 + dtWin[1]
+        else:
+            ztR1  = ztUC - devdtNom ; # Reasonable lower time bond for successor point
+            ztR2  = ztUC + devdtNom ; # Reasonable upper time bond for successor point
         #
         ll1 = (ptime0[idxBuoy]>ztR1)
         ll2 = (ptime0[idxBuoy]<ztR2)
@@ -333,7 +343,7 @@ def mergeNPZ( list_npz_files, t_ref, cf_out='merged_file.npz', iverbose=0 ):
 
 
 
-def EMO2( pIDs, ptime, pIDsRef0, ptimeRef0, pidx0, binTctr, criterion='nearest', devdtNom=3600*6, iverbose=0 ):
+def EMO2( pIDs, ptime, pIDsRef0, ptimeRef0, pidx0, binTctr, criterion='nearest', devdtNom=3600*6, dtWin=None, iverbose=0 ):
     '''
 
                         "  Exclude Muti-Occurences of a given buoy under a given time period"
@@ -349,6 +359,8 @@ def EMO2( pIDs, ptime, pIDsRef0, ptimeRef0, pidx0, binTctr, criterion='nearest',
             * pIDsRef0 : 1D array of integers containing buoy IDs the "0" reference
             * pidx0    : 1D array of integers containing indices that do this: pIDs == pIDsRef0[pidx0]
             * binTctr  : time at center of time bin/range we are dealing with [s] (UNIX time)
+            * dtWin    : optional (dt_min,dt_max) window [s] for an acceptable successor: `dt_min < dt < dt_max`.
+                         If not given (old behavior): `|dt - dt0_RGPS| < devdtNom`.
             * criterion: criterion used to decide which of the multi-occurence of the same buoy within the time bin/range should stay!
                          - 'nearest' => keep the occurence closest to that of center of time bin
                          - 'first'  => keep the occurence closest to begining of time bin
@@ -407,10 +419,17 @@ def EMO2( pIDs, ptime, pIDsRef0, ptimeRef0, pidx0, binTctr, criterion='nearest',
                 ztf_ideal = zt0 + dt0_RGPS
                 (idxFuture0,) = np.where( (pIDsRef0==jMO) & (ptimeRef0>zt0) )
                 if len(idxFuture0)>0:
-                    zdevFideal = np.abs(ptimeRef0[idxFuture0] - ztf_ideal)
-                    kK = np.argmin(zdevFideal)
-                    if zdevFideal[kK] < devdtNom:
-                        isuccess[jm] = 1
+                    if dtWin:
+                        # Acceptable successor: any future position inside the given `dt` window:
+                        zdtF = ptimeRef0[idxFuture0] - zt0
+                        if np.any( (zdtF > dtWin[0]) & (zdtF < dtWin[1]) ):
+                            isuccess[jm] = 1
+                    else:
+                        # Old behavior: the future position closest to `dt0_RGPS` is within `devdtNom` of it:
+                        zdevFideal = np.abs(ptimeRef0[idxFuture0] - ztf_ideal)
+                        kK = np.argmin(zdevFideal)
+                        if zdevFideal[kK] < devdtNom:
+                            isuccess[jm] = 1
                 jm += 1
             #
             NpS = np.sum(isuccess)
@@ -460,7 +479,7 @@ def EMO2( pIDs, ptime, pIDsRef0, ptimeRef0, pidx0, binTctr, criterion='nearest',
 
 
 
-def BatchTimeSanityCheck( cbtch, ptim, pmsk, pBpR, tdev_max, pTbin_bounds,  iverbose=0):
+def BatchTimeSanityCheck( cbtch, ptim, pmsk, pBpR, tdev_max, pTbin_bounds, lAllRecs=True, iverbose=0):
     from .util import StdDev
     '''
        * cbtch: string to identufy current batch
@@ -469,6 +488,10 @@ def BatchTimeSanityCheck( cbtch, ptim, pmsk, pBpR, tdev_max, pTbin_bounds,  iver
        * pBpR:  1D (NRmax) array of the number of buoys alive at each record (int)
        * tdev_max: max authorized time deviation from the mean for a buoy [s]
        * pTbin_bounds: array (NRmax,2) of bounds of time bin in which each record was IDed (2 records can be in the same time bin if dt_bin was big !!!)
+       * lAllRecs: if True (old behavior) the "too far from the mean time" test is done at every record,
+                   if False only at the 1st record (needed when the accepted `dt` window between the 2 records
+                   is wide, like 64h-100h: the 2nd-record times are then spread on purpose (~72h and ~94h successors),
+                   and the test would remove most of the ~94h ones again)
     '''
     # Now, in each record of the batch we should exclude buoys which time position is not inside the expected time bin
     # or is just too far away from the mean of all buoys
@@ -529,9 +552,9 @@ def BatchTimeSanityCheck( cbtch, ptim, pmsk, pBpR, tdev_max, pTbin_bounds,  iver
         #    #        jr=0  ; # if 2nd record (jrec=1) to be canceled then the 1st record becomes useless!
         #    #    zmsk[jr:,idx_rmO] = 0 ; # This and following records!!!
 
-        # Too far from the mean?
+        # Too far from the mean? (only at the 1st record if `lAllRecs==False`)
         idx_rmB = []
-        lTooFar = np.any(zadiff>tdev_max)
+        lTooFar = np.any(zadiff>tdev_max) and ( lAllRecs or jrec==0 )
         if lTooFar:
             (idx_rmB,) = np.where( zadiff>tdev_max )
             if np.sum(zmsk[jrec:,idx_rmB])>0:
@@ -557,3 +580,453 @@ def BatchTimeSanityCheck( cbtch, ptim, pmsk, pBpR, tdev_max, pTbin_bounds,  iver
 
     return kFU, zmsk, zBpR
 
+
+
+
+def ScanBatchesRGPS( idt1, idt2, dt_bin_sec, Nb, vIDsU0, vtime0, vIDs0, vlat0, vlon0, NbtchMax=200, idebug=0 ):
+    '''
+       Finds the "batches" in the RGPS data: this is the code of the `__main__` of `rgps/00_scan_batches.py`,
+       moved here without any change in the logic, so that it can be called from a single driver script
+       (no intermediate npz file is needed any longer, but the caller can still save the result).
+
+       A batch is a time bin (width `dt_bin_sec`) in which at least `cfg.nc_min_buoys_in_batch` buoys have:
+        * one position inside the bin (the nearest to the bin center if several),
+        * a valid upcoming position (`ValidUpComingRecord()`), i.e. exactly 2 consecutive records,
+        * an initial position far enough from the coast (if `cfg.lc_cancelShore`).
+
+       `config.initialize()` must have been called by the caller before (it sets all the `cfg.*` values used here).
+
+       Input:
+        * idt1, idt2:  start & end of the period of interest ([s] UNIX epoch time)
+        * dt_bin_sec:  width of the time bins used for the scanning [s]
+        * Nb, vIDsU0, vtime0, vIDs0, vlat0, vlon0: the RGPS data as returned by `LoadData4TimeRange()`
+                       for the same period `idt1,idt2`
+        * NbtchMax:    upper bound guess for the number of batches (only to dimension work arrays)
+
+       Returns the same things that `00_scan_batches.py` saved into its npz file:
+        * vTbin:    (NTbin,3) time bins: center, lower bound, upper bound [s]
+        * Nbatches: number of batches found
+        * ZNB_ini:  (Nbatches) number of valid buoys in each batch
+        * ZjtBinN:  (Nbatches) index of the time bin (in `vTbin`) where each batch starts
+        * ZIDs:     (Nbatches,NbuoysMax) masked array of the buoy IDs of each batch
+        * ZNRc:     (Nbatches,NbuoysMax) masked array of the number of valid consecutive records of each buoy
+        * ZIX0:     (Nbatches,NbuoysMax,2) indices (in the `*0` data arrays) of the 2 records of each buoy (-999 if none)
+    '''
+    from .         import config as cfg
+    from .util     import epoch2clock, TimeBins4Scanning, Dist2Coast
+    from .ncio     import LoadDist2CoastNC
+
+    # Load `distance to coast` data:
+    vlon_dist, vlat_dist, xdist = LoadDist2CoastNC( cfg.fdist2coast_nc )
+
+    # Window of accepted time intervals `dt` between the 2 positions of a buoy (see `config.py`).
+    # This is the only change of logic compared to `00_scan_batches.py`, which used `72h +- rc_dev_dt_Nmnl`:
+    zdtWin = ( cfg.rc_dt_pair_min, cfg.rc_dt_pair_max )
+    print('\n *** Accepted time interval between the 2 positions of a buoy: '
+          +str(zdtWin[0]/3600.)+'h < dt < '+str(zdtWin[1]/3600.)+'h')
+
+    # Build binning time axis:
+    NTbin, vTbin = TimeBins4Scanning( idt1, idt2, dt_bin_sec, iverbose=idebug-1 )
+
+    # Arrays along batches and buoys:
+    # In the following, both NbtchMax & Nb are excessive upper bound values....
+    VjtBinN = np.zeros( NbtchMax     ,    dtype=int) - 999 ; # index that accesses the relevant time bin for the batch
+    VNB_ini = np.zeros( NbtchMax,         dtype=int) - 999 ; # n. of valid buoys at inititialization of each batch
+    XIDs    = np.zeros((NbtchMax, Nb),    dtype=int) - 999 ; # stores buoys IDs in use in a given batch
+    XNRc    = np.zeros((NbtchMax, Nb),    dtype=int) - 999 ; # stores the number of records for each buoy in a given batch
+    Xmsk    = np.zeros((NbtchMax, Nb),    dtype='i1')      ; # tells if given buoy of given batch is alive (1) or dead (0)
+    XIX0    = np.zeros((NbtchMax, Nb, 2), dtype=int) - 999 ;
+
+    # Loop along all the time bins, a time bin with enough valid buoys becomes a new batch:
+    ibatch = -1
+    for jt in range(NTbin):
+        #
+        rTc = vTbin[jt,0] ; # center of the current time bin
+        rTa = vTbin[jt,1] ; # begining of the current time bin
+        rTb = vTbin[jt,2] ; # end of the current time bin
+        #
+        print('\n *** Selecting point pos. that exist at '+epoch2clock(rTc)+' +-'+str(int(dt_bin_sec/2./3600))+
+              'h => between',epoch2clock(rTa),'&',epoch2clock(rTb) )
+
+        # All the valid positions inside this time bin:
+        (idxOK0,) = np.where( (vtime0>=rTa) & (vtime0<rTb) & (vIDs0.data>=0) )
+
+        zIDsOK0 = vIDs0[idxOK0]
+        ztimOK0 = vtime0[idxOK0]
+        Nok0 = len(idxOK0)
+        print('     => after "inside time bin" selection: '+str(Nok0)+' pos. involving '+str(len(np.unique(zIDsOK0)))+' different buoys!')
+
+        if Nok0>0:
+            # If the width of the time bin is large enough (normally>3days),
+            # the same buoy (ID) can have more than 1 position during the time bin,
+            # => need to keep only one position:
+            Nok0, idxOK0 = EMO2( zIDsOK0, ztimOK0, vIDs0, vtime0, idxOK0, rTc, criterion='nearest',
+                                 dtWin=zdtWin, iverbose=1 )
+            del zIDsOK0, ztimOK0
+            print('     => after "multi-occurence" exclusions: '+str(Nok0)+' pos. involving '+str(len(np.unique(vIDs0[idxOK0])))+' different buoys!')
+
+            # Sanity check: each buoy must now appear only once in this time bin:
+            idxOK  = idxOK0
+            Nok    = len(idxOK)
+            zIDsOK = vIDs0[idxOK] ; # the buoys IDs we work with
+            if len(np.unique(zIDsOK)) != Nok:
+                print('ERROR: `unique(zIDsOK) != Nok` => `ExcludeMultiOccurences()` did not do its job :('); exit(0)
+
+            if idebug>0:
+                # Sanity check: if any of the buoys found here do not belong to the whole-period reference buoy list `vIDsU0`:
+                vOUT = np.setdiff1d( zIDsOK, vIDsU0) ; # keep the values of `zIDsOK` that are not in `vIDsU0`
+                if len(vOUT)!=0:
+                    print('ERROR: the IDs of '+str(len(vOUT))+' buoys involved in this date range bin are not refenced in `vIDsU0` !!!')
+                    print(' ==>', vOUT)
+                    exit(0)
+                print('     => '+str(Nok)+' buoys still in the game! ('+str(Nok0-Nok)+' removed because index already in use...)')
+
+            NBinBtch  = 0  ; # number of buoys in the batch
+            iBcnl_CR  = 0  ; # counter for buoys excluded because of consecutive records...
+            iBcnl_DC  = 0  ; # counter for buoys excluded because of excessive proximity to coastline
+
+            if Nok >= cfg.nc_min_buoys_in_batch:
+
+                ibatch += 1 ; # that's a new batch
+                if idebug>0: print('    => this date range is potentially the first of batch #'+str(ibatch)+', with '+str(Nok)+' buoys!')
+
+                # Now, loop on all the remaining point positions involved in this time bin,
+                # and keep the buoys that have exactly 2 valid consecutive records and are not too close to land:
+                jb = -1              ; # buoy index
+                for jidx in idxOK:
+
+                    jb += 1
+
+                    jID = vIDs0[jidx]
+
+                    nbRecOK, idx0VUCR = ValidUpComingRecord( rTa, jidx, vtime0, vIDs0, dtWin=zdtWin )
+                    # * nbRecOK : number of valid consecutive records for this buoy
+                    # * idx0VUCR : array of location indices (in the raw data arrays) for these valid records of this buoy, including the present
+                    #              `jidx` index at first position !
+
+                    if nbRecOK == 2:
+                        #
+                        lOkDC = True
+                        if cfg.lc_cancelShore:
+                            # We want the buoy to be located at least `cfg.nc_MinDistFromLand` km off the coast
+                            it1 = idx0VUCR[0]    ; # initial position for the buoy
+                            rd_ini = Dist2Coast( vlon0[it1], vlat0[it1], vlon_dist, vlat_dist, xdist )
+                            lOkDC = ( rd_ini > cfg.nc_MinDistFromLand )
+                            del it1, rd_ini
+                        #
+                        if lOkDC:
+                            NBinBtch += 1   ; # this is another valid buoy for this batch
+                            Xmsk[ibatch,jb] = 1                ; # flag for valid point
+                            XIDs[ibatch,jb] = jID              ; # keeps memory of select buoy
+                            XNRc[ibatch,jb] = nbRecOK          ; # keeps memory of n. of "retained" consec. records
+                            XIX0[ibatch,jb,:nbRecOK] = idx0VUCR[:nbRecOK] ; # indices for these valid records of this buoy
+                        else:
+                            iBcnl_DC += 1
+                        #
+                    else:
+                        iBcnl_CR += 1
+                    #
+                ### for jidx in idxOK
+
+                if Nok-NBinBtch != iBcnl_CR+iBcnl_DC:
+                    print('ERROR: `ok-NBinBtch != iBcnl_CR+iBcnl_DC` !!!',Nok-NBinBtch, iBcnl_CR+iBcnl_DC)
+                    exit(0)
+                #
+                print('  *** '+str(Nok-NBinBtch)+' buoys were canceled:')
+                print('         => '+str(iBcnl_CR)+' for not having a reasonable upcomming position in time! (criterion: '
+                      +str(zdtWin[0]/3600.)+'h < dt < '+str(zdtWin[1]/3600.)+'h)')
+                if cfg.lc_cancelShore:
+                    print('         => '+str(iBcnl_DC)+' for being excessively close to land! (d < '
+                          +str(int(cfg.nc_MinDistFromLand))+'km)')
+                else:
+                    print('  *** Distance to coast is not a cause for concern as `lc_cancelShore==False` !')
+
+                # Confirm the batch only if enough buoys survived, otherwise forget it (rewind the batch counter):
+                if NBinBtch >= cfg.nc_min_buoys_in_batch:
+                    print('   +++ C O N F I R M E D   V A L I D   B A T C H   #'+str(ibatch)+' +++ => selected '+str(NBinBtch)+' buoys!')
+                    VNB_ini[ibatch] = NBinBtch
+                    VjtBinN[ibatch] = jt
+                else:
+                    print('  * Well, this batch did not make it through the selection process... :(')
+                    Xmsk[ibatch,:] = 0
+                    XIDs[ibatch,:] = -999
+                    XNRc[ibatch,:] = -999
+                    XIX0[ibatch,:,:] = -999
+                    ibatch = ibatch - 1 ; # REWIND!
+                    if idebug>0: print('    => this was not a batch! So back to batch #'+str(ibatch)+' !!!')
+
+            ### if Nok > cfg.nc_min_buoys_in_batch
+
+        else:
+            print(' ==> no points to be found inside this period !!!')
+        ### if Nok0>0
+        print('')
+
+    ### for jt in range(NTbin)
+
+    Nbatches   = ibatch+1
+    Nbuoys_max = np.max(VNB_ini)
+    Ncsrec_max = np.max(XNRc) ; # maximum number of valid consecutive records for a buoy
+
+    if Ncsrec_max != 2:
+        print('ERROR: `Ncsrec_max != 2` !'); exit(0)
+
+    # Now that we know how many batches and what is the maximum possible number of buoys into a batch,
+    # we can reduce the arrays:
+    ZjtBinN = np.zeros( Nbatches             , dtype=int) - 999
+    ZNB_ini = np.zeros( Nbatches             , dtype=int) - 999
+    ZIDs    = np.zeros((Nbatches, Nbuoys_max), dtype=int) - 999 ; # Stores the IDs used for a given batch...
+    ZNRc    = np.zeros((Nbatches, Nbuoys_max), dtype=int) - 999 ; # Stores the number of records
+    Zmsk    = np.zeros((Nbatches, Nbuoys_max), dtype='i1')
+    ZIX0    = np.zeros((Nbatches, Nbuoys_max, Ncsrec_max), dtype=int) - 999
+
+    for js in range(Nbatches):
+        (indOK,) = np.where(Xmsk[js,:]==1)
+        NvB=VNB_ini[js]
+        if len(indOK) != NvB:
+            print('ERROR: len(indOK) != NvB !!!'); exit(0)
+        #
+        ZjtBinN[js]     = VjtBinN[js]
+        ZNB_ini[js]     = VNB_ini[js]
+        Zmsk[js,:NvB]   = Xmsk[js,indOK]
+        ZIDs[js,:NvB]   = XIDs[js,indOK]
+        ZNRc[js,:NvB]   = XNRc[js,indOK]
+        ZIX0[js,:NvB,:] = XIX0[js,indOK,:Ncsrec_max]
+
+    del Xmsk, VNB_ini, VjtBinN, XIDs, XNRc, XIX0
+
+    # Masking arrays (same as in `00_scan_batches.py`: `ZIX0` keeps -999 where there is no buoy):
+    ZIDs = np.ma.masked_where( Zmsk==0, ZIDs )
+    ZNRc = np.ma.masked_where( Zmsk==0, ZNRc )
+    for jr in range(Ncsrec_max):
+        ZIX0[:,:,jr] = np.ma.masked_where( Zmsk==0, ZIX0[:,:,jr] )
+    del Zmsk
+
+    batchSummaryRGPS( vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc)
+
+    return vTbin, Nbatches, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0
+
+
+
+def BatchCloud2Rec( jS, vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0, vtime0, vlat0, vlon0, vykm0, vxkm0,
+                    max_t_dev_allowed_in_bin, idebug=0 ):
+    '''
+       Builds the 2-record cloud of points of batch #`jS`: this is the code of the loop on batches of the
+       `__main__` of `rgps/01_selection_xy.py`, moved here without any change in the logic.
+       Instead of writing the `nc/SELECTION_RGPS_S<jS>_*.nc` file, it returns a `Cloud2R` object with the
+       same content as what was read back from this file by the next script.
+
+       `config.initialize()` must have been called by the caller before (it sets all the `cfg.*` values used here).
+
+       Input:
+        * jS: index of the batch
+        * vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0: what `ScanBatchesRGPS()` returns (or what was saved
+                        from it: plain arrays with -999 where there is no buoy are fine too)
+        * vtime0, vlat0, vlon0, vykm0, vxkm0: the RGPS data as returned by `LoadData4TimeRange(..., l_doYX=True)`
+                        for the same period as used in `ScanBatchesRGPS()`
+        * max_t_dev_allowed_in_bin: inside a record, max time deviation of a point from the mean time
+                        of all the points [s]
+
+       Returns:
+        * a `Cloud2R` object, or `None` if the batch has to be forgotten (mean time of the buoys outside
+          of the time bins), as the old script then did not write any file for this batch.
+    '''
+    from .         import config as cfg
+    from .util     import epoch2clock, Cloud2R, SubSampCloud
+
+    (NTbin,_) = np.shape(vTbin)
+
+    # Same as after loading the npz file in `01_selection_xy.py`: masked values are not kept by
+    # `savez/load`, so they are masked again here (no effect if the arrays are already masked):
+    zIDs = np.ma.masked_where( ZIDs<0, ZIDs )
+    zNRc = np.ma.masked_where( ZNRc<0, ZNRc )
+    Ncsrec_max = np.max(zNRc) ; # maximum number of valid consecutive records for a buoy
+
+    cs   = str(jS)
+    vIDs = np.ma.MaskedArray.compressed( zIDs[jS,:] ) ; # valid IDs for current batch: shrinked, getting rid of masked points
+    NvB  = ZNB_ini[jS]
+    jt_bin = ZjtBinN[jS]
+    rTc, rTa, rTb  = vTbin[jt_bin,0], vTbin[jt_bin,1], vTbin[jt_bin,2]
+    zTbin_bounds = np.zeros((Ncsrec_max,2), dtype=int)
+    zTbin_bounds[0,:] = [ rTa, rTb ]
+
+    if NvB != len(vIDs): print('ERROR Z1!'); exit(0)
+    print('\n *** Having a look at batch #'+cs+' initiated for time bin centered around '+epoch2clock(rTc)+' !')
+
+    if cfg.nc_forced_batch_length:
+        NCRmax = cfg.nc_forced_batch_length
+    else:
+        NCRmax = np.max(zNRc[jS,:]) ; # Max number of record from the buoy that has the most
+        print('     ===> has '+str(NvB)+' valid buoys at start!')
+        print('     ===> the buoy with most records has '+str(NCRmax)+' of them!')
+
+    # Creating arrays specific to this batch, filled with the positions and times of its buoys
+    # at their consecutive records:
+    nBpR = np.zeros( NCRmax      , dtype=int) ; # number of remaining buoys at given record
+    xXkm = np.zeros((NCRmax,NvB)) + FillValue
+    xYkm = np.zeros((NCRmax,NvB)) + FillValue
+    xlon = np.zeros((NCRmax,NvB)) + FillValue
+    xlat = np.zeros((NCRmax,NvB)) + FillValue
+    xtim = np.zeros((NCRmax,NvB)) + FillValue      ; # the exact time for each buoy!
+    xmsk = np.zeros((NCRmax,NvB) , dtype='i1')  ; # the mask for exluding buoys that stick out in time...
+    xix0 = np.zeros((NCRmax,NvB) , dtype=int)  ;
+
+    for jb in range(NvB):
+        #
+        nvr = zNRc[jS,jb] ; # how many successive valid records for this buoy (at least `cfg.nc_min_cnsctv`)
+        if cfg.nc_forced_batch_length:
+            nvr = min( nvr, cfg.nc_forced_batch_length )
+        if nvr<cfg.nc_min_cnsctv: print('ERROR Z2!'); exit(0)
+        #
+        xix0[0:nvr,jb] = ZIX0[jS,jb,0:nvr] ; # all consecutive point position (indices as in `*0` arrays) for thi buoy
+        #
+        indv = xix0[0:nvr,jb].copy()
+        #
+        xXkm[0:nvr,jb] = vxkm0[indv]
+        xYkm[0:nvr,jb] = vykm0[indv]
+        xmsk[0:nvr,jb] = 1
+        xlon[0:nvr,jb] = vlon0[indv]
+        xlat[0:nvr,jb] = vlat0[indv]
+        xtim[0:nvr,jb] = vtime0[indv]
+
+    # Testing time between 1st and 2nd record:
+    zdt = xtim[1,:] - xtim[0,:]
+    if np.any( zdt == 0. ):
+        print('ERROR: some identical times between 1st and 2nd records!!!')
+        (idxFU,) = np.where( zdt == 0. )
+        print('  => for '+str(len(idxFU))+' points!')
+        exit(0)
+    del zdt
+
+    nBpR[:] = [ np.sum(xmsk[jr,:]) for jr in range(NCRmax) ] ; # How many buoys still present at each record?
+    if np.max(nBpR) != NvB: print('ERROR: max(nBpR) != NvB !'); exit(0)
+    if idebug>1: print('     +++ num. of boys still present at each record of batch #'+cs+':',nBpR[:])
+
+    # A "mean" time axis along records based on mean accross the buoys remaining at this record...
+    ztim = xtim.copy()
+    ztim = np.ma.masked_where( xmsk==0, ztim ) ; # otherwize the `mean` in next line would use zeros!!!!
+    vtim = np.mean(ztim, axis=1) ; # average on the buoy axis, so `vtim` only dimension is records...
+
+    # Nearest interpolation of vtim on the VTbin calendar !!!
+    #    => so VT contains the mean date for all buoys at a given record but
+    #       corresponding to a value taken from VTbin
+    VT = np.zeros( (NCRmax,3), dtype=int )
+    jr=0
+    for rt in vtim:
+        kp = np.argmin( np.abs(vTbin[:,0]-rt) )
+        lBatchOk = ( rt>=vTbin[kp,1] and rt<vTbin[kp,2] )
+        if not lBatchOk:
+            print(' WARNING: could not locate mean buoy time `rt` in the identified time bin :() ')
+            print('          => rt, and time bounds =', epoch2clock(rt), epoch2clock(vTbin[kp,1]), epoch2clock(vTbin[kp,2]))
+            print('          => identified time bin is #'+str(kp+1)+' out of '+str(NTbin)+' in total')
+            print('          ==> forget this batch!\n')
+            break
+        #
+        if idebug>1: print('      rt =',rt,' => ',epoch2clock(rt),' => nearest of VTbin =',epoch2clock(vTbin[kp,0]))
+        VT[jr,:] = vTbin[kp,:]
+        if jr>=1: zTbin_bounds[jr,:] = vTbin[kp,1:]
+        #
+        jr+=1
+
+    # The batch must be forgotten (the old script wrote no file for it):
+    if not lBatchOk:
+        return None
+
+    # Now, in each record of the batch we should exclude buoys which time position is just too far
+    # away from the mean of all buoys
+    # => if such a buoy is canceld at batch # k, it should also be canceled at following records
+    # The "too far from the mean time" test is done at both records only with the old `dt` window
+    # (72h +- rc_dev_dt_Nmnl), to reproduce the old chain exactly. With a wider window (like 64h-100h)
+    # the 2nd-record times are spread on purpose (successors at ~72h and ~94h), so the test is only done
+    # at the 1st record. The quads still need consistent vertex times at both records later
+    # (`rc_t_dev_cancel`), so no quad can mix a ~72h and a ~94h successor:
+    lOldWin = ( cfg.rc_dt_pair_min == dt0_RGPS-cfg.rc_dev_dt_Nmnl and cfg.rc_dt_pair_max == dt0_RGPS+cfg.rc_dev_dt_Nmnl )
+    iFU, xmsk, nBpR = BatchTimeSanityCheck( cs, ztim, xmsk, nBpR, max_t_dev_allowed_in_bin, zTbin_bounds,
+                                            lAllRecs=lOldWin, iverbose=2 )
+    #
+    del ztim
+
+    # Sanity check: the time interval between the 2 records of each valid buoy must be inside the accepted window:
+    lv  = ( xmsk[0,:]==1 ) & ( xmsk[1,:]==1 )
+    zdt = xtim[1,lv] - xtim[0,lv]
+    if np.any( (zdt <= cfg.rc_dt_pair_min) | (zdt >= cfg.rc_dt_pair_max) ):
+        print('ERROR [BatchCloud2Rec]: some buoys have a `dt` between the 2 records outside of the accepted window!'); exit(0)
+    del lv, zdt
+
+    if iFU>0:
+        # => we masked some first and/or second buoy records, so we can shrink the arrays accordingly
+        (idxK0,) , (idxK1,) = np.where(xmsk[0,:]==1) , np.where(xmsk[1,:]==1)
+
+        if len(idxK0)==0 or len(idxK1)==0:
+            print('FIXME: `len(idxK0)==0 or len(idxK1)==0`')
+            exit(0)
+
+        idxK = np.unique( np.concatenate([idxK0,idxK1]) )
+        NvB  = len(idxK)
+        xmsk = xmsk[:,idxK]
+        xXkm = xXkm[:,idxK]
+        xYkm = xYkm[:,idxK]
+        xlon = xlon[:,idxK]
+        xlat = xlat[:,idxK]
+        xtim = xtim[:,idxK]
+        vIDs = vIDs[  idxK]
+        #
+        ztim = xtim.copy()
+        ztim = np.ma.masked_where( xmsk==0, ztim ) ; # otherwize the `mean` in next line would use zeros!!!!
+        vtim = np.mean(ztim, axis=1) ; # average on the buoy axis, so `vtim` only dimension is records...
+
+    # Optional removal of the points too close to each other at the 1st record (`cfg.lc_drop_overlap`):
+    if cfg.lc_drop_overlap:
+        jr = 0 ; # we work with first record !!!
+        (idxn,) = np.where( xmsk[jr,:]==1 )
+        zcoor = np.array([ xXkm[jr,:], xYkm[jr,:] ]).T ; # for `gudhi` coord = [X,Y] !
+        _, _, idx_keep = SubSampCloud( cfg.rc_Dtol_km, zcoor )
+        idx_rm = np.setdiff1d( idxn, idx_keep ) ; # keep values of `idxn` that are not in `idx_keep`
+        xmsk[jr:,idx_rm] = 0 ; # supressing at this time records and all those following!!!
+        Nrm = len(idx_rm)
+        #
+        (idxK,) = np.where(xmsk[0,:]==1)
+        NvB  = len(idxK)
+        xmsk = xmsk[jr:,idxK]
+        xlat = xlat[jr:,idxK]
+        xlon = xlon[jr:,idxK]
+        xYkm = xYkm[jr:,idxK]
+        xXkm = xXkm[jr:,idxK]
+        xtim = xtim[jr:,idxK]
+        vIDs =     vIDs[idxK]
+        del zcoor, idxn, idx_keep, idx_rm, idxK
+        #
+        print('\n *** UPDATE: "sub-sampling" cleaning at scale of '+str(cfg.rc_Dtol_km)+' km => '+str(NvB)+' buoys left to follow! ('+str(Nrm)+' removed)')
+
+    # Build the `Cloud2R` object with EXACTLY what the next script used to read back from the
+    # `SELECTION_*.nc` file (`ncSaveCloudBuoys()` then `LoadNCdataMJT(..., convention='F')`),
+    # so that the results are identical to those of the old chain of scripts:
+    #  * x, y, lat, lon were stored as float32 in the file => same rounding here;
+    #  * the record time `vtim` (mean across buoys) was stored as an integer => same truncation here;
+    #  * longitudes were put back into [0:360[ when read;
+    #  * masked points were written as `FillValue` and read back as such.
+    lok = ( xmsk==1 ) ; # shape (Nrec,NvB)
+    def _asInFile_( px ):
+        # float32 rounding, then `FillValue` where the point is masked:
+        zz = np.ma.getdata(px).astype(np.float32).astype(float)
+        zz[~lok] = FillValue
+        return zz
+    zx, zy, zlat = _asInFile_(xXkm), _asInFile_(xYkm), _asInFile_(xlat)
+    zlon = np.ma.getdata(xlon).astype(np.float32)
+    zlon = np.mod( zlon, np.float32(360.) ).astype(float)
+    zlon[~lok] = FillValue
+    ztpos = np.where( lok, np.ma.getdata(xtim), FillValue ).astype(int)
+    #
+    Nrec = len(vtim)
+    xGC  = np.zeros((NvB,2,Nrec))
+    xXY  = np.zeros((NvB,2,Nrec))
+    for jr in range(Nrec):
+        xGC[:,0,jr], xGC[:,1,jr] = zlon[jr,:], zlat[jr,:]
+        xXY[:,0,jr], xXY[:,1,jr] =   zx[jr,:],   zy[jr,:]
+
+    CLD = Cloud2R( vdate=np.ma.getdata(vtim).astype(int), vIDs=np.array(vIDs, dtype=int),
+                   xGC=xGC, xXY=xXY, xmsk=xmsk.T.astype('i1'), xtim=ztpos.T,
+                   origin='RGPS', cbatch='S'+'%3.3i'%(jS) )
+
+    print('   * Batch =',jS,' => 2-record cloud of '+str(NvB)+' points ready!')
+    return CLD
