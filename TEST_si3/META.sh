@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 if [ "${1}" = "s" ]; then
     ./do0bunchSeed.sh

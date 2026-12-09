@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 EXE1="python3 -u /home/laurent/DEV/mojito/util/convert_Qnpz2SeedNC.py"
 EXE2="python3 -u /home/laurent/DEV/sitrack/si3_part_tracker.py"

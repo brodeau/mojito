@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
 export EXPS="RGPS,BBM00,BBM2300"
 
