@@ -15,7 +15,8 @@ cdt_pattern = 'YYYY-MM-DD_hh:mm:00' ; # pattern for dates
 
 fdist2coast_nc = 'dist2coast/dist2coast_4deg_North.nc'
 
-list_expected_var = [ 'index', 'x', 'y', 'lon', 'lat', 'q_flag', 'time', 'idstream', 'streams' ]
+# (The list of variables required in the input file is now checked by `mjt.LoadDataRGPS()` itself;
+#  `x`,`y` and the streams are optional there: computed from `lat`,`lon` / skipped if not in the file)
 
 FillValue = -9999.
 
@@ -60,7 +61,7 @@ if __name__ == '__main__':
     print( '       ====> double check: ', mjt.epoch2clock(idt1), 'to',  mjt.epoch2clock(idt2),'\n')
 
     # nP, nS, ztime, zy, zx, zlat, zlon, kBIDs, kStrm
-    Np0, Ns0, ztime0, zykm0, zxkm0, zlat0, zlon0, zIDs0, zStrm0 = mjt.LoadDataRGPS( cf_in, list_expected_var )
+    Np0, Ns0, ztime0, zykm0, zxkm0, zlat0, zlon0, zIDs0, zStrm0 = mjt.LoadDataRGPS( cf_in )
 
 
     (idxKeep,) = np.where( (ztime0>=idt1) & (ztime0<=idt2) )
