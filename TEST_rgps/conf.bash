@@ -6,7 +6,8 @@ MOJITO_DIR="${HOME}/DEV/mojito"
 
 DT_BINS_H=12  ; # width of a bin for time sampling [hours] 
 DATE1="${YEAR}0101"
-DATE2="${YEAR}0430"
+DATE2="${YEAR}0120"
+#DATE2="${YEAR}0430"
 FILIN="RGPS_${YEAR}.nc4"
 NJPAR=4 ; # number of jobs we can launch in //
 LIST_RD_SS=""
@@ -55,18 +56,11 @@ case ${host} in
         #DT_BINS_H=72 ; RESKM=640 ; LIST_RD_SS="520 530 540 550 560 570 580 590 600 610 615 620 625 630 635 640 645 650 655 660 670 680 690 700 710 720 730 740 750 760"; export USE_S="S"
         #
         ;;        
-    "merlat")
+    "shaolin")
         NJPAR=4
-        export DATA_DIR="/MEDIA/data"
-        FILIN="RGPS_${YEAR}LIGHT.nc4"
-        #
-        #DT_BINS_H=6 ;         DATE1="${YEAR}0101" ; DATE2="${YEAR}0115"; RESKM=10 ; MODE='rgps' ; DEF_EXPORT='E'
-        #
-        #DT_BINS_H=6 ;         DATE1="${YEAR}0101" ; DATE2="${YEAR}0115"; RESKM=10        
-        #DT_BINS_H=$((3*24)) ; DATE1="${YEAR}0101" ; DATE2="${YEAR}0115"; RESKM=10 ; MODE='xlose' ; # FOR P90!
-        #DT_BINS_H=$((5*24)) ; DATE1="${YEAR}0101" ; DATE2="${YEAR}0123"; RESKM=10 ; MODE='xlose' ; # FOR MAPS!!!
-        #
-        DT_BINS_H=6 ; DATE1="${YEAR}0101" ; DATE2="${YEAR}0115"; RESKM=40 ; MODE='rgps' ; DEF_EXPORT='E' ; LIST_RD_SS="36 38"
+        export DATA_DIR="/home/laurent/data"
+        FILIN="RGPS_${YEAR}.nc4"
+        DT_BINS_H=6 ; DATE1="${YEAR}0101" ; DATE2="${YEAR}0120"; RESKM=10 ; MODE='rgps' ; DEF_EXPORT='E' ; #LIST_RD_SS="36 38"
         ;;
     "mcp-oceannext-01")
         NJPAR=4
