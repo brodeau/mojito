@@ -17,6 +17,13 @@ MODE='rgps'
 DEF_EXPORT=''
 export USE_S='' ; # tells `gatherDeformation` that we need to use the 'SLCT' deformation files...
 
+# Delaunay triangulation in `generate_quad_mesh.py` (via `mojito.geomesh.QuadMesh2Rec()`):
+#  * 1 => one Delaunay per group of points with consistent times at both records (one group per SAR image),
+#         so that triangles never mix 2 images (they could never give a valid quad): more quads, less data wasted.
+#         Same as the default of the driver `rgps_deformation.py`.
+#  * 0 => one Delaunay on all the points of the batch (old behavior, as `--no-time-groups` of the driver).
+export TIME_GROUPS=1
+
 export NEMO_CONF="NANUK4"
 
 host=`hostname | cut -d '.' -f2`

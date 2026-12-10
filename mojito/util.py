@@ -639,6 +639,8 @@ class Cloud2R:
     xtim:   np.ndarray ; # (nP,2)     int:   exact time of each point at each record [s, UNIX epoch time]
     origin: str        ; # origin of the data, like 'RGPS'
     cbatch: str        ; # name of the batch, like 'S000'
+    cfname: str = ''   ; # name of the batch as in the old `nc/SELECTION_<cfname>.nc` files, like
+    #                  #  'RGPS_S000_dt6_19970101h12_19970101h18' (used in the names of the debug figures)
 
     @property
     def nP(self):
@@ -647,7 +649,7 @@ class Cloud2R:
 
 
 
-def CoarsifyCloud( pCLD, rd_ss ):
+def CoarsifyCloud( pCLD, rd_ss, reskm=None, iplot=0 ):
     '''
        Sub-samples ("coarsifies") a 2-record cloud of points so that the points kept are at least
        `rd_ss` km apart at the 1st record; the same points (buoys) are kept at the 2nd record.
@@ -661,6 +663,9 @@ def CoarsifyCloud( pCLD, rd_ss ):
        Input:
         * pCLD:  a `Cloud2R` object (for example from `rgps.BatchCloud2Rec()`)
         * rd_ss: radius of the sub-sampling [km]
+        * reskm: nominal scale [km], only used in the names of the figures
+        * iplot: >0 => same figures as `coarsify_point_cloud.py` (map of the points kept, at each record) in
+                 `./figs/coarsify/<reskm>km/00_PROJ_<cfname>_rec<NNN>_rdss<rd_ss>_SS<reskm>km.png`
        Returns:
         * a new `Cloud2R` object with only the points kept
 
@@ -679,8 +684,24 @@ def CoarsifyCloud( pCLD, rd_ss ):
     NbPss, _, idxKeep = SubSampCloud( rd_ss, pCLD.xXY[:,:,jr] )
     print('     => '+str(NbPss)+' points kept out of '+str(pCLD.nP))
 
+    # Figures of `coarsify_point_cloud.py` (with its default settings `iplot=1, idebug=0`): for each record,
+    # map of the points kept. Same file names and same calls as in the old script; it passed the IDs of ALL the
+    # points of the batch (`pvIDs=vIDs[:]`), kept as it was:
+    if iplot>0:
+        from os import makedirs
+        from .plot import ShowBuoysMap
+        creskm = str(reskm)
+        fdir = './figs/coarsify/'+creskm+'km'
+        makedirs( fdir, exist_ok=True )
+        for jr in range(len(pCLD.vdate)):
+            cfb = pCLD.cfname+'_rec%3.3i'%(jr)+'_rdss'+str(int(rd_ss))
+            cfc = '_SS'+creskm+'km'
+            kk = ShowBuoysMap( pCLD.vdate[jr], pCLD.xGC[idxKeep,0,jr], pCLD.xGC[idxKeep,1,jr], pvIDs=pCLD.vIDs[:],
+                               cfig=fdir+'/00_PROJ_'+cfb+cfc+'.png', cnmfig=None, ms=5, ralpha=0.5,
+                               lShowDate=True, zoom=1, title=None )
+
     # New cloud made of the points kept only (copies, so that the input cloud is not changed):
     return Cloud2R( vdate=pCLD.vdate.copy(), vIDs=pCLD.vIDs[idxKeep].copy(),
                     xGC=pCLD.xGC[idxKeep,:,:].copy(), xXY=pCLD.xXY[idxKeep,:,:].copy(),
                     xmsk=pCLD.xmsk[idxKeep,:].copy(), xtim=pCLD.xtim[idxKeep,:].copy(),
-                    origin=pCLD.origin, cbatch=pCLD.cbatch )
+                    origin=pCLD.origin, cbatch=pCLD.cbatch, cfname=pCLD.cfname )

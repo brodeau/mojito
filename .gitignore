@@ -23,6 +23,8 @@ figs
 *.pdf
 *.BAK
 
+do.sh
+
 # Distribution / packaging
 .Python
 build/

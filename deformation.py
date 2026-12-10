@@ -76,9 +76,17 @@ if __name__ == '__main__':
     print('        =>  '+str(nQ2)+' Quads constructed on '+str(nP2)+' points.')
 
 
-    # Debug have a look at the times of all points and get the actual mean time for each file:
+    # Configuration of the mode, needed here for `cfg.lc_time_chck_rec2` (it is done again below, no harm):
+    k1 = cfg.initialize( mode=quality_mode )
+
+    # Debug have a look at the times of all points and get the actual mean time for each file.
+    # The check that stops the batch is done at the 2nd record only if `cfg.lc_time_chck_rec2` (see `config.py`,
+    # must be False with a wide `dt` window); otherwise only the same mean time is computed at the 2nd record:
     rTm1, rStD1 = mjt.CheckTimeConsistencyQuads(1, QUA1, time_dev_max, iverbose=idebug)
-    rTm2, rStD2 = mjt.CheckTimeConsistencyQuads(2, QUA2, time_dev_max, iverbose=idebug)
+    if cfg.lc_time_chck_rec2:
+        rTm2, rStD2 = mjt.CheckTimeConsistencyQuads(2, QUA2, time_dev_max, iverbose=idebug)
+    else:
+        rTm2 = np.mean(QUA2.PointTime) ; # same mean time as computed in `CheckTimeConsistencyQuads()`
 
     itimeC = int( 0.5*(rTm1+rTm2) )
     ctimeC = e2c(itimeC)

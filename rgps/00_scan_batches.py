@@ -54,7 +54,9 @@ if __name__ == '__main__':
     dt_bin_sec =   float(idtbin_h*3600) ; # bin width for time scanning in [s], aka time increment while
     #                                     # scanning for valid etime intervals
     
-    print('\n *** Max. allowed deviation in time from the `dt_Nmnl` between 2 consec. points, `rc_dev_dt_Nmnl` =',int(cfg.rc_dev_dt_Nmnl/3600),'h')
+    # Window of accepted time intervals `dt` between the 2 positions of a buoy (see `config.py`):
+    zdtWin = ( cfg.rc_dt_pair_min, cfg.rc_dt_pair_max )
+    print('\n *** Accepted time interval between the 2 positions of a buoy: '+str(zdtWin[0]/3600.)+'h < dt < '+str(zdtWin[1]/3600.)+'h')
 
     cdt1, cdt2, cdtS1, cdtS2 = mjt.DateString( cdate1, cdate2, returnShort=True )
 
@@ -120,7 +122,7 @@ if __name__ == '__main__':
             # => need to keep only one position:
 
             Nok0, idxOK0 = mjt.EMO2( zIDsOK0, ztimOK0, vIDs0, vtime0, idxOK0, rTc, criterion='nearest',
-                                     devdtNom=cfg.rc_dev_dt_Nmnl, iverbose=1 )
+                                     dtWin=zdtWin, iverbose=1 )
             del zIDsOK0, ztimOK0
             print('     => after "multi-occurence" exclusions: '+str(Nok0)+' pos. involving '+str(len(np.unique(vIDs0[idxOK0])))+' different buoys!')
 
@@ -161,7 +163,7 @@ if __name__ == '__main__':
 
                     jID = vIDs0[jidx]
 
-                    nbRecOK, idx0VUCR = mjt.ValidUpComingRecord( rTa, jidx, vtime0, vIDs0, devdtNom=cfg.rc_dev_dt_Nmnl )
+                    nbRecOK, idx0VUCR = mjt.ValidUpComingRecord( rTa, jidx, vtime0, vIDs0, dtWin=zdtWin )
 
                     # * nbRecOK : number of valid consecutive records for this buoy
                     # * idx0VUCR : array of location indices (in the raw data arrays) for these valid records of this buoy, including the present
@@ -197,8 +199,8 @@ if __name__ == '__main__':
                     exit(0)
                 #
                 print('  *** '+str(Nok-NBinBtch)+' buoys were canceled:')
-                print('         => '+str(iBcnl_CR)+' for not having a reasonable upcomming position in time! (criterion = 3h +-'
-                      +str(int(cfg.rc_dev_dt_Nmnl/3600))+' h)')
+                print('         => '+str(iBcnl_CR)+' for not having a reasonable upcomming position in time! (criterion: '
+                      +str(zdtWin[0]/3600.)+'h < dt < '+str(zdtWin[1]/3600.)+'h)')
                 if cfg.lc_cancelShore:
                     print('         => '+str(iBcnl_DC)+' for being excessively close to land! (d < '
                           +str(int(cfg.nc_MinDistFromLand))+'km)')

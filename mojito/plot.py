@@ -2225,3 +2225,54 @@ def MapDefBatch( pDef, cvar, cfig, corigin='RGPS' ):
                           unit=r'day$^{-1}$', title=corigin, idate=int(pDef['time']) )
     print(' *** Map saved: '+cfig)
     return 0
+
+
+
+def MapsDefDebug( pDef, cfnm, figSfx='.png', corigin='RGPS' ):
+    '''
+       Maps of divergence, shear and total deformation of one batch, same figures as `deformation.py` (for
+       one `rd_ss`) and `gatherSlctBatch.py` (after the `rd_ss` merge) with their default settings (`iplot=1`):
+       `./figs/deformation/<reskm>km/map_z{d,s,t}_<cfnm>_{Divergence,Shear,Total}<figSfx>`
+
+       The color scales are the `cfg.rc_*_max_fig` values of the mode of the run (set by the caller with
+       `config.updateConfig4Scale()`), as in these scripts.
+
+       * pDef:   deformation dictionary of the batch (from `geomesh.DeformationFromQuads()` or `geomesh.SelectNonOverlapQuads()`)
+       * cfnm:   name of the batch in the file names, like 'RGPS_S000_dt6_10km', 'RGPS_S000_dt6_31-40km', 'RGPS_S000_dt6_SLCT40km'
+       * figSfx: end of the file names: '_tbuoy.png' (`deformation.py`, `cfg.lc_accurate_time`), '.png' (`gatherSlctBatch.py`)
+    '''
+    from os import makedirs
+    from . import config as cfg
+
+    reskm = int(pDef['reskm_nmnl'])
+    cfdir = './figs/deformation/'+str(reskm)+'km'
+    makedirs( cfdir, exist_ok=True )
+
+    # Same settings as the old scripts: projection of `NEMO_CONF=NANUK4`, zoom, 25 km around the quads:
+    nmproj = 'SmallArctic'
+    zoom   = 2
+    cresinfo = '('+str(reskm)+' km)'
+    zX, zY = pDef['X4'], pDef['Y4']
+    zrx = [ np.min(zX)-25. , np.max(zX)+25. ]
+    zry = [ np.min(zY)-25. , np.max(zY)+25. ]
+    itimeC = int(pDef['time'])
+
+    # Filled quads projected on the Arctic map, for the 3 deformation rates [day^-1]:
+    ShowDefQuadGeoArctic( zX, zY, cfg.rc_day2sec*pDef['divergence'], cfig=cfdir+'/map_zd_'+cfnm+'_Divergence'+figSfx,
+                          nmproj=nmproj, cwhat='div',
+                          pFmin=-cfg.rc_div_max_fig, pFmax=cfg.rc_div_max_fig, pdF=cfg.rc_df_fig, zoom=zoom,
+                          rangeX=zrx, rangeY=zry, unit=r'day$^{-1}$',
+                          title=corigin+': divergence '+cresinfo, idate=itimeC, edgecolor=None )
+
+    ShowDefQuadGeoArctic( zX, zY, cfg.rc_day2sec*pDef['shear'], cfig=cfdir+'/map_zs_'+cfnm+'_Shear'+figSfx,
+                          nmproj=nmproj, cwhat='shr',
+                          pFmin=0.,      pFmax=cfg.rc_shr_max_fig, pdF=cfg.rc_df_fig, zoom=zoom,
+                          rangeX=zrx, rangeY=zry, unit=r'day$^{-1}$',
+                          title=corigin+': shear '+cresinfo, idate=itimeC, edgecolor=None )
+
+    ShowDefQuadGeoArctic( zX, zY, cfg.rc_day2sec*pDef['total'], cfig=cfdir+'/map_zt_'+cfnm+'_Total'+figSfx,
+                          nmproj=nmproj, cwhat='tot',
+                          pFmin=0.,      pFmax=cfg.rc_tot_max_fig, pdF=cfg.rc_df_fig, zoom=zoom,
+                          rangeX=zrx, rangeY=zry, unit=r'day$^{-1}$',
+                          title=corigin+': total deformation '+cresinfo, idate=itimeC, edgecolor=None )
+    return 0

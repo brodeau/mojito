@@ -234,7 +234,9 @@ if __name__ == '__main__':
             # Now, in each record of the batch we should exclude buoys which time position is just too far
             # away from the mean of all buoys
             # => if such a buoy is canceld at batch # k, it should also be canceled at following records
-            iFU, xmsk, nBpR = mjt.BatchTimeSanityCheck( cs, ztim, xmsk, nBpR, max_t_dev_allowed_in_bin, zTbin_bounds,  iverbose=2 )
+            # (at the 2nd record only if `cfg.lc_time_chck_rec2`: see `config.py`, must be False with a wide `dt` window)
+            iFU, xmsk, nBpR = mjt.BatchTimeSanityCheck( cs, ztim, xmsk, nBpR, max_t_dev_allowed_in_bin, zTbin_bounds,
+                                                        lAllRecs=cfg.lc_time_chck_rec2, iverbose=2 )
             #
             del ztim
 

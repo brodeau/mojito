@@ -36,9 +36,10 @@ import mojito as mjt
 from mojito import config as cfg
 
 
-def _runTask_( kS, rdss, pCLD, reskm, mode, lGroupTime, lChckTimeRec2, time_dev_max, cdlog ):
+def _runTask_( kS, rdss, pCLD, reskm, mode, lGroupTime, lChckTimeRec2, time_dev_max, cdlog, dtbin_h, lRdssGiven, iplot ):
     '''
        One task = one batch with one sub-sampling radius: coarsify => quads => deformations.
+       With `iplot>0` (`--debug`), it also makes the figures of `coarsify_point_cloud.py` and `deformation.py`.
        All the printed messages go into a log file of the task (as the old chain did with `logs/`).
        Returns `(kS, rdss, dDef, cerr)`: `dDef` is the deformation dictionary, or `None` if the task gave no
        result, then `cerr` says why. A stop of the old code (`exit()`) or an error only ends this task,
@@ -51,7 +52,7 @@ def _runTask_( kS, rdss, pCLD, reskm, mode, lGroupTime, lChckTimeRec2, time_dev_
     dDef, cerr = None, ''
     with open(cflog, 'w') as flog, redirect_stdout(flog), redirect_stderr(flog):
         try:
-            CLDc = mjt.CoarsifyCloud( pCLD, rdss )
+            CLDc = mjt.CoarsifyCloud( pCLD, rdss, reskm=reskm, iplot=iplot )
             zQ = mjt.QuadMesh2Rec( CLDc, reskm, lGroupTime=lGroupTime )
             if zQ is None:
                 cerr = 'no quads'
@@ -59,6 +60,14 @@ def _runTask_( kS, rdss, pCLD, reskm, mode, lGroupTime, lChckTimeRec2, time_dev_
                 dDef = mjt.DeformationFromQuads( zQ[0], zQ[1], time_dev_max, mode, lChckTimeRec2=lChckTimeRec2 )
                 if dDef['Npoints'] < 1:
                     dDef, cerr = None, 'no deformation left after filtering'
+                elif iplot>0:
+                    # Maps of `deformation.py`: the file names have `<rd_ss>-` before the scale only if the
+                    # radii were given (`LIST_RD_SS` in the old chain), and end with '_tbuoy' when the exact time
+                    # of each buoy is used (`cfg.lc_accurate_time`), '_tglob' otherwise:
+                    from mojito import config as cfg
+                    crr = str(int(rdss))+'-' if lRdssGiven else ''
+                    cfnm = 'RGPS_'+pCLD.cbatch+'_dt'+str(dtbin_h)+'_'+crr+str(reskm)+'km'
+                    kk = mjt.MapsDefDebug( dDef, cfnm, figSfx=( '_tbuoy.png' if cfg.lc_accurate_time else '_tglob.png' ) )
         except SystemExit:
             # The old code stopped here (`exit()`): in the old chain only this job ended, same here:
             traceback.print_exc()
@@ -68,6 +77,63 @@ def _runTask_( kS, rdss, pCLD, reskm, mode, lGroupTime, lChckTimeRec2, time_dev_
             cerr = 'error (see log)'
     return kS, rdss, dDef, cerr
 
+
+
+def _mergeTask_( kS, pDefsB, reskm, dtbin_h, iplot, cdlog ):
+    '''
+       One merge task = one batch: puts together the deformations of the different `rd_ss` (`SelectNonOverlapQuads()`),
+       and with `iplot>0` (`--debug`) makes the maps of `gatherSlctBatch.py`.
+       All the printed messages go into a log file of the task. Returns `(kS, dDef, cerr)`: `dDef` is `None` if the
+       merge stopped (`exit()` of the code) or failed, then `cerr` says why: only this batch is lost.
+    '''
+    import traceback
+    from contextlib import redirect_stdout, redirect_stderr
+    #
+    cflog = cdlog+'/S'+'%3.3i'%(kS)+'_merge_'+str(reskm)+'km.log'
+    dDef, cerr = None, ''
+    with open(cflog, 'w') as flog, redirect_stdout(flog), redirect_stderr(flog):
+        try:
+            dDef = mjt.SelectNonOverlapQuads( pDefsB, reskm )
+            if iplot>0:
+                kk = mjt.MapsDefDebug( dDef, 'RGPS_S'+'%3.3i'%(kS)+'_dt'+str(dtbin_h)+'_SLCT'+str(reskm)+'km', figSfx='.png' )
+        except SystemExit:
+            traceback.print_exc()
+            cerr = 'stopped by the code (see '+cflog+')'
+        except Exception:
+            traceback.print_exc()
+            cerr = 'error (see '+cflog+')'
+    if cerr != '' and dDef is not None and iplot>0:
+        # (the merge itself worked, only its maps failed: the deformations are kept)
+        cerr = 'merge OK, but maps failed (see '+cflog+')'
+    return kS, dDef, cerr
+
+
+def _mapTask_( pDef, cvar, cfig ):
+    '''
+       One map task: map of one variable for one batch (`MapDefBatch()`). Returns an error message, or '' if OK:
+       a failed map does not stop the other maps.
+    '''
+    import traceback
+    try:
+        kk = mjt.MapDefBatch( pDef, cvar, cfig )
+        return ''
+    except (SystemExit, Exception):
+        traceback.print_exc()
+        return cfig+': failed'
+
+
+def _runPool_( func, lArgs, njobs ):
+    '''
+       Runs `func(*args)` for each `args` of the list `lArgs`, on `njobs` processes, and returns the list of the
+       results in the same order as `lArgs`. A process pool is used: a new task starts as soon as any task ends.
+       'fork': the processes get a copy of the configuration (`cfg.*` values) already set by the main process.
+    '''
+    if njobs > 1 and len(lArgs) > 1:
+        import multiprocessing as mp
+        with mp.get_context('fork').Pool( min(njobs, len(lArgs)) ) as pool:
+            return pool.starmap( func, lArgs )
+    else:
+        return [ func(*za) for za in lArgs ]
 
 
 if __name__ == '__main__':
@@ -85,10 +151,12 @@ if __name__ == '__main__':
     parser.add_argument('--mode',   default='rgps', help='quality mode, one of: '+', '.join(cfg.known_modes)+' (default: rgps)')
     parser.add_argument('--njobs',  default=1, type=int, help='number of tasks run in parallel (default: 1)')
     parser.add_argument('--outdir', default='./npz', help='folder for the output files (default: ./npz)')
-    parser.add_argument('--dt-window', default=None, help='accepted `dt` between the 2 positions of a buoy: "min,max" [hours] (default: from `config.py` => --dt-window 64,100)')
+    parser.add_argument('--dt-window', default=None, help='accepted `dt` between the 2 positions of a buoy: "min,max" [hours] (default: `rc_dt_pair_min,rc_dt_pair_max` of `config.py`, 66,78 in mode rgps); with a wide window like 60,100 also use --no-time-chck-rec2')
+    parser.add_argument('--no-time-chck-rec2', action='store_true', help='time check only at the 1st record of a batch (sets `lc_time_chck_rec2=False` of `config.py`): needed with a wide `--dt-window` like 60,100')
     parser.add_argument('--no-time-groups', action='store_true', help='one Delaunay per batch (old behavior) instead of one per group of consistent times')
     parser.add_argument('--save-batches', action='store_true', help='also save the deformations of each batch into `DEFORMATIONS_*.npz` files (needed for maps with `diags/plot_map_def.py`)')
     parser.add_argument('--pdfs', action='store_true', help='PDFs of the deformation rates at the end of the run (`PDF_*.npz` in --outdir, figures in ./figs/)')
+    parser.add_argument('--debug', action='store_true', help='all the figures of the old chain of scripts (folders ./figs/SELECTION, ./figs/coarsify, ./figs/deformation, PDFs: implies --pdfs)')
     parser.add_argument('--maps', default=None, help='comma-separated variables to map for each batch: divergence,shear,total (figures in ./figs/maps/)')
     args = parser.parse_args()
 
@@ -112,16 +180,26 @@ if __name__ == '__main__':
 
     # Window of accepted `dt` between the 2 positions of a buoy, and Delaunay per time group or not:
     lGroupTime = not args.no_time_groups
+
+    # `--debug`: all the figures of the old chain of scripts (`iplot=1` in each of them), PDFs included:
+    iplot = 1 if args.debug else 0
+    if args.debug: args.pdfs = True
     if args.dt_window:
         zw = [ float(c) for c in args.dt_window.split(',') ]
         cfg.rc_dt_pair_min, cfg.rc_dt_pair_max = int(zw[0]*3600), int(zw[1]*3600)
-    # With the old window (72h +- rc_dev_dt_Nmnl) the time checks are done at both records, as in the old chain;
-    # with a wider window only at the 1st record (2nd-record times are spread on purpose):
-    lOldWin = ( cfg.rc_dt_pair_min == mjt.dt0_RGPS-cfg.rc_dev_dt_Nmnl and cfg.rc_dt_pair_max == mjt.dt0_RGPS+cfg.rc_dev_dt_Nmnl )
+    # Time check at the 2nd record of a batch: from `cfg.lc_time_chck_rec2` (see `config.py`), the same setting
+    # as in `BatchCloud2Rec()` and in the bash chain, unless `--no-time-chck-rec2` (to use with a wide `--dt-window`:
+    # the 2nd-record times are then spread on purpose, ~72h and ~94h successors). The value is set in `cfg` so that
+    # `BatchCloud2Rec()` sees it too:
+    if args.no_time_chck_rec2:
+        cfg.lc_time_chck_rec2 = False
+    lChckRec2 = cfg.lc_time_chck_rec2
 
     kk = cfg.updateConfig4Scale( reskm, mode=mode )
 
     # Sub-sampling radii: given, or the default one for this scale:
+    # (`lRdssGiven`: the radii were given, as `LIST_RD_SS` in the old chain => `<rd_ss>-` in the names of figures)
+    lRdssGiven = bool(args.rdss)
     if args.rdss:
         vrdss = [ float(c) for c in args.rdss.split(',') ]
     else:
@@ -130,6 +208,27 @@ if __name__ == '__main__':
     if len(set([ int(r) for r in vrdss ])) != len(vrdss):
         mjt.printEE('2 sub-sampling radii have the same integer part:', vrdss)
 
+    # Check that each sub-sampling radius can give quads at this scale. After the coarsify step, the points are at
+    # least `rd_ss` apart, so the sides of the quads are about `rd_ss` or longer. Quads are only kept if their area is
+    # in `[rc_Qarea_min, rc_Qarea_max]` (set by `updateConfig4Scale()` above):
+    #  * `rd_ss` > sqrt(rc_Qarea_max) (largest side allowed) => all the quads are too large, none can be kept
+    #    => stop now, before reading any data (for example the radii of 40 km used at 10 km);
+    #  * `rd_ss` < 0.5*sqrt(rc_Qarea_min) (half the smallest side) => the coarsify step does almost nothing and most
+    #    quads will be too small => only a warning, as RGPS points are already ~10 km apart (it can still work at
+    #    small scales).
+    zLmax = np.sqrt(cfg.rc_Qarea_max)
+    zLmin = np.sqrt(cfg.rc_Qarea_min)
+    lTooLarge = [ r for r in vrdss if r > zLmax ]
+    if len(lTooLarge)>0:
+        mjt.printEE('sub-sampling radii too large for '+str(reskm)+' km: '+str(lTooLarge)+' km! They must be <= '
+                    +str(round(zLmax,2))+' km (largest quad side allowed at this scale), otherwise no quad can be kept.'
+                    +' Default `rd_ss` for this scale: '+str(cfg.rc_d_ss)+' km.')
+    lTooSmall = [ r for r in vrdss if r < 0.5*zLmin ]
+    if len(lTooSmall)>0:
+        print('\n *** WARNING: sub-sampling radii very small for '+str(reskm)+' km: '+str(lTooSmall)+' km (< '
+              +str(round(0.5*zLmin,2))+' km, half the smallest quad side allowed): most quads will probably be too small!'
+              +' Default `rd_ss` for this scale: '+str(cfg.rc_d_ss)+' km.')
+
     # Time limits that were hidden in the bash scripts:
     max_t_dev_batch = cfg.TimeDevMaxBatch( dtbin_h, reskm )
     time_dev_max    = cfg.TimeDevMaxDef(   dtbin_h, reskm )
@@ -137,6 +236,7 @@ if __name__ == '__main__':
     print('\n *** RGPS file: '+cf_in)
     print(' *** Scale: '+str(reskm)+' km, sub-sampling radii: '+str(vrdss)+' km')
     print(' *** Accepted dt between the 2 positions of a buoy: '+str(cfg.rc_dt_pair_min/3600)+'h < dt < '+str(cfg.rc_dt_pair_max/3600)+'h')
+    print(' *** Time check also at the 2nd record of a batch (`lc_time_chck_rec2`): '+str(lChckRec2))
     print(' *** One Delaunay per group of consistent times: '+str(lGroupTime))
     print(' *** Time limits: batch records = '+str(max_t_dev_batch/3600)+'h, quad meshes = '+str(time_dev_max/3600)+'h')
 
@@ -200,7 +300,7 @@ if __name__ == '__main__':
     for jS in range(Nbatches):
         try:
             zCLD = mjt.BatchCloud2Rec( jS, vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0, vtime0, vlat0, vlon0, vykm0, vxkm0,
-                                       max_t_dev_batch )
+                                       max_t_dev_batch, iplot=iplot )
         except SystemExit:
             print('\n *** WARNING: batch S'+'%3.3i'%(jS)+' stopped by a check of the code (see the message above) => skipping this batch!')
             lBskip.append(jS)
@@ -214,15 +314,10 @@ if __name__ == '__main__':
 
     ###################################################################################################
     # 3/ For each batch and each `rd_ss`: coarsify => quads => deformations, in parallel:
-    lTasks = [ (jS, rdss, zCLD, reskm, mode, lGroupTime, lOldWin, time_dev_max, cdlog) for (jS,zCLD) in lClouds for rdss in vrdss ]
+    lTasks = [ (jS, rdss, zCLD, reskm, mode, lGroupTime, lChckRec2, time_dev_max, cdlog, dtbin_h, lRdssGiven, iplot)
+               for (jS,zCLD) in lClouds for rdss in vrdss ]
     print('\n *** Launching '+str(len(lTasks))+' tasks on '+str(args.njobs)+' processes (logs in '+cdlog+'/)...')
-    if args.njobs > 1:
-        import multiprocessing as mp
-        # 'fork': the processes get a copy of the configuration (`cfg.*` values) already set above:
-        with mp.get_context('fork').Pool( args.njobs ) as pool:
-            lRes = pool.starmap( _runTask_, lTasks )
-    else:
-        lRes = [ _runTask_( *zt ) for zt in lTasks ]
+    lRes = _runPool_( _runTask_, lTasks, args.njobs )
 
     # Tasks that gave no result (same as the jobs of the old chain that wrote no file):
     lFail = [ (kS, rdss, cerr) for (kS, rdss, dDef, cerr) in lRes if dDef is None ]
@@ -232,18 +327,31 @@ if __name__ == '__main__':
             print('      * batch S'+'%3.3i'%(kS)+', rd_ss='+str(rdss)+'km: '+cerr)
 
     ###################################################################################################
-    # 4/ For each batch, put together the deformations of the different `rd_ss` (in batch order):
-    lDefs = []
-    lBdef = [] ; # batch number of each element of `lDefs` (for the names of the maps)
+    # 4/ For each batch, put together the deformations of the different `rd_ss` (in batch order).
+    # The results of the tasks of each batch that gave deformations:
+    lBtch = []
     for (jS,_) in lClouds:
         zDefsB = [ (rdss, dDef) for (kS, rdss, dDef, _) in lRes if kS==jS and dDef is not None ]
-        if len(zDefsB)==0:
-            continue
+        if len(zDefsB)>0:
+            lBtch.append( (jS, zDefsB) )
+    del lRes
+    # With 1 `rd_ss` there is nothing to merge; with several, 1 merge task per batch, in parallel (with `--debug`
+    # each task also makes the maps of `gatherSlctBatch.py`). The results stay in batch order:
+    if len(vrdss)==1:
+        lMerged = [ (jS, zDefsB[0][1], '') for (jS, zDefsB) in lBtch ]
+    else:
+        print('\n *** Merging the `rd_ss` of '+str(len(lBtch))+' batches on '+str(args.njobs)+' processes (logs in '+cdlog+'/)...')
+        lMerged = _runPool_( _mergeTask_, [ (jS, zDefsB, reskm, dtbin_h, iplot, cdlog) for (jS, zDefsB) in lBtch ], args.njobs )
+    del lBtch
+    lDefs = []
+    lBdef = [] ; # batch number of each element of `lDefs` (for the names of the maps)
+    for (jS, dDef, cerr) in lMerged:
+        if cerr != '':
+            print(' *** WARNING: merge of batch S'+'%3.3i'%(jS)+': '+cerr)
+        if dDef is None:
+            continue ; # only this batch is lost
         lBdef.append(jS)
-        if len(vrdss)==1:
-            lDefs.append( zDefsB[0][1] )
-        else:
-            lDefs.append( mjt.SelectNonOverlapQuads( zDefsB, reskm ) )
+        lDefs.append(dDef)
         # Deformations of this batch saved into its own file, if asked (same name as the files of the old chain:
         # 'SLCT' in the name when several `rd_ss` were put together):
         if args.save_batches:
@@ -279,8 +387,12 @@ if __name__ == '__main__':
         kk = cfg.updateConfig4Scale( reskm, mode='rgps_map' )
         cdmap = './figs/maps'
         makedirs( cdmap, exist_ok=True )
-        # `lDefs` and `lBdef` (batch number of each element of `lDefs`) are in the same order:
-        for (jS, dDef) in zip(lBdef, lDefs):
-            for cv in lvmap:
-                cfig = cdmap+'/map_'+cv+'_RGPS_S'+'%3.3i'%(jS)+'_dt'+str(dtbin_h)+'_'+str(reskm)+'km.png'
-                kk = mjt.MapDefBatch( dDef, cv, cfig )
+        # 1 map task per batch and per variable, in parallel (`lDefs` and `lBdef`, batch number of each element
+        # of `lDefs`, are in the same order):
+        lMapT = [ ( dDef, cv, cdmap+'/map_'+cv+'_RGPS_S'+'%3.3i'%(jS)+'_dt'+str(dtbin_h)+'_'+str(reskm)+'km.png' )
+                  for (jS, dDef) in zip(lBdef, lDefs) for cv in lvmap ]
+        print('\n *** Making '+str(len(lMapT))+' maps on '+str(args.njobs)+' processes...')
+        lErr = [ ce for ce in _runPool_( _mapTask_, lMapT, args.njobs ) if ce != '' ]
+        if len(lErr)>0:
+            print(' *** WARNING: '+str(len(lErr))+' maps failed:')
+            for ce in lErr: print('      * '+ce)

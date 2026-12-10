@@ -16,7 +16,6 @@ from sys import argv, exit
 from os import path, environ, mkdir, makedirs
 import numpy as np
 from re import split
-from scipy.spatial import Delaunay
 
 import mojito   as mjt
 from mojito import config as cfg
@@ -159,314 +158,52 @@ if __name__ == '__main__':
         jr=jr+1
 
         
-    # Need some calendar info:
-    NbDays = int( (vdate[1] - vdate[0]) / cfg.rc_day2sec )
-    cdt1 = e2c(vdate[0] )
-    cdt2 = e2c(vdate[-1])
-
-    print('    *  start and End dates => '+cdt1+' -- '+cdt2,' | number of buoys =>',np.sum(zmsk[:,0]), np.sum(zmsk[:,1]))
-    print('        ==> nb of days =', NbDays)
-
-    # Keep only the points that are valid (mask==1) at BOTH records.
-    # A masked position is read as `FillValue` (-9999 km), so a point masked at one record (for example
-    # a `sitrack` buoy that died between the 2 records) would otherwise be used in the triangulation
-    # and in the quads with a fake position, and give wrong areas and deformations. A deformation needs
-    # the position at both records anyway. This is done before the time controls below, because the
-    # time of a masked point is not valid either:
-    zmsk2 = zmsk[:,0]*zmsk[:,1]
-    NbPv  = np.sum(zmsk2)
-    if NbPv < NbP:
-        print('\n *** Removing the '+str(NbP-NbPv)+' points that are masked at one of the 2 records!')
-        zPnmTmp = np.array( [ str(i) for i in vIDs ], dtype='U32' ) ; # names are rebuilt from `vIDs` below
-        _, vIDs, zGC, zXY, ztim = mjt.ShrinkArrays( zmsk2, zPnmTmp, vIDs, zGC, zXY, ztim, recAxis=2 )
-        del zPnmTmp
-        NbP = NbPv
-        print('      => done! Only '+str(NbP)+' points left in the game...')
-    del zmsk2, NbPv
-    if NbP<4:
-        mjt.printEE('only '+str(NbP)+' points valid at both records! => exiting!!!')
-
-    # Some sanity controls on time
-    if Nt==2:
-        zdt = vdate[1] - vdate[0]
-        print('     => based on these 2 dates the "mean" `dt` =',round(zdt/(3600*24),1),' days')
-        # ===> dt_Nmnl, max_dev_dt_Nmnl
-
-    
-    if lTimePos and Nt==2:
-        # Time control:
-        zzt = ztim[:,1] - ztim[:,0]
-        if np.any( zzt == 0. ):
-            mjt.printEE('some identical times in the 1st and 2nd records!!!')
-            #(idxFU,) = np.where( zzt == 0. )
-            #print('  => for '+str(len(idxFU))+' points!')
-            #exit(0)
-        del zzt
-    
-    mask = np.zeros( NbP      , dtype='i1') + 1  ; # Mask to for "deleted" points (to cancel)    
-    zPnm = np.array( [ str(i) for i in vIDs ], dtype='U32' ) ; # Name for each point, based on 1st record...
-
+    # If the input file has no exact time for each point ("time_pos"), all the points get the date of the record:
     if not lTimePos:
         for jp in range(NbP):
             ztim[jp,:] = vdate[:]
 
-    if idebug>0:
-        for jr in range(Nrec):
-            print('\n  DEBUG *** Record #'+str(vRec[jr])+':')
-            for jc in range(NbP):
-                print( ' * #'+str(jc)+' => Name: "'+zPnm[jc]+'": ID=',vIDs[jc],', X=',zXY[jc,0,jr],', Y=',zXY[jc,1,jr],
-                       ', lon=',zGC[jc,0,jr],', lat=',zGC[jc,1,jr], ', time=',e2c(ztim[jc,jr]) )
-                if str(vIDs[jc])!=zPnm[jc]:
-                    mjt.printEE(' Fuck Up!!!! => vIDs[jc], zPnm[jc] =',vIDs[jc], zPnm[jc] )
-        print('')
-
-        
+    # Names of the 2 output files (quad meshes at the 1st and 2nd record), same as before:
     cdate0 = _formDate_( vdate[0] )
-    
-    ##############
-    # 1st record #
-    ##############
+    _, _, _, _, cfbase1, cf_npzQ1 = _init4rec_( 0, vRec, vdate, cdate0, cfstr, creskm, crd_ss )
+    _, _, _, _, cfbase2, cf_npzQ2 = _init4rec_( 1, vRec, vdate, cdate0, cfstr, creskm, crd_ss )
 
-    jr, jrec, cdats, cdate, cfbase1, cf_npzQ1 = _init4rec_( 0, vRec, vdate, cdate0, cfstr, creskm, crd_ss )
-    
-    #jr   = 0
-    #jrec = vRec[jr]
-    #print('\n\n *** QUAD-MESH GENERATION => record #'+str(jrec)+': record = '+str(jr))
-    #cdats = e2c(vdate[jr])
-    #cdate = _formDate_( vdate[jr] )
-    #cfbase1 = cfstr+'_'+cdate0+'t0_'+cdate+'_'+creskm+'km'
-    #if crd_ss:
-    #    cfbase1 = cfstr+'_'+cdate0+'t0_'+cdate+'_'+crd_ss+'-'+creskm+'km'        
-    #print('    * which is original record '+str(jrec)+' => date =',cdats,'=>',cfbase1)
-    #cf_npzQ1 = './msh/Q-mesh_'+cfbase1+'.npz'
-    
-    print('\n *** Delaunay triangulation for 1st record!')
+    # Method for the Delaunay triangulation, from the environment variable `TIME_GROUPS` (set in `conf.bash`):
+    #  * `TIME_GROUPS=1`     => one Delaunay per group of points with consistent times at both records
+    #                          (one group per SAR image for RGPS), as the default of the driver `rgps_deformation.py`;
+    #  * missing or not "1"  => one Delaunay on all the points of the batch (old behavior).
+    lGroupTime = ( environ.get('TIME_GROUPS','0') == '1' )
+    print('\n *** One Delaunay per group of consistent times (`TIME_GROUPS`): '+str(lGroupTime))
 
-    cf_npzT1 = './msh/T-mesh_'+cfbase1+'.npz'
+    # The 2-record cloud of points, as the `Cloud2R` object that `QuadMesh2Rec()` expects:
+    CLD = mjt.Cloud2R( vdate=vdate, vIDs=vIDs, xGC=zGC, xXY=zXY, xmsk=zmsk, xtim=ztim, origin=corigin, cbatch=cfstr )
 
-    # Generating triangular meshes out of the cloud of points for 1st record:
-    lOK = False
-    while not lOK:
+    # Quad meshes at the 2 records. The code that was here (removal of the points masked at one of the records,
+    # time controls, Delaunay, triangles => quads, recycling of the quads at the 2nd record and the fixes there)
+    # is now in `mojito.geomesh.QuadMesh2Rec()`, also used by the driver `rgps_deformation.py`.
+    # (The triangle mesh file `T-mesh_*.npz` is not written any longer: it was not used by the chain.)
+    zQ = mjt.QuadMesh2Rec( CLD, reskm, lGroupTime=lGroupTime, mode_ctl_vrtc=mode_ctl_vrtc, idebug=idebug )
+    if zQ is None:
+        # No quad could be built: stop without writing any file, as before:
+        print('\n *** No quads could be built! => exiting!')
+        exit(0)
+    QUADS1, QUADS2 = zQ
 
-        TRI = Delaunay(zXY[:,:,jr])
-        
-        xTpnts = TRI.simplices.copy() ; # shape = (Nbt,3) A simplex of 2nd order is a triangle! *_*
-        (NbT,_) = np.shape(xTpnts) ; # NbT => number of triangles
-        xNeighborIDs = TRI.neighbors.copy() ;  # shape = (Nbt,3)
-
-        # For some reasons, here, `xTpnts` can involve less points than the number of points
-        # fed into Delaunay (zXY), if it is the case we have to shrink `zXY`, `vIDs`, `zPnm`
-        # accordingly...
-        PntIdxInUse = np.unique( xTpnts.flatten() )
-        NbPnew      = len(PntIdxInUse)
-        lOK = ( NbPnew == NbP )
-
-        if not lOK:
-            if NbPnew > NbP:
-                mjt.printEE('`NbPnew > NbP` !!!')
-            print('\n *** Need to cancel the '+str(NbP-NbPnew)+' points that vanished in Delaunay triangulation!')
-            mask  = np.zeros(  NbP, dtype=int )
-            zPntIdx0 = np.arange( NbP, dtype=int )
-            _,ind2keep,_ = np.intersect1d(zPntIdx0, PntIdxInUse, return_indices=True); # retain only indices of `zPntIdx0` that exist in `PntIdxInUse`
-            mask[ind2keep] = 1
-            if np.sum(mask) != NbPnew:
-                mjt.printEE('`np.sum(mask) != NbPnew` !!!')
-            zPnm, vIDs, zGC, zXY, ztim = mjt.ShrinkArrays( mask, zPnm, vIDs, zGC, zXY, ztim )
-            del zPntIdx0, mask, ind2keep
-            NbP = NbPnew
-            print('      => done! Only '+str(NbP)+' points left in the game...')
-
-        del PntIdxInUse, NbPnew
-
-    ### while not lOK
-    print('\n *** We have '+str(NbT)+' triangles!')
-
-    
-    # Conversion to the `Triangle` class:
-    TRIAS = mjt.Triangle( zXY[:,:,jr], xTpnts, xNeighborIDs, vIDs, ztim[:,jr], zPnm, origin=corigin )
-    del xTpnts, xNeighborIDs, TRI
-
-    # Info on the triangles:
-    if idebug>0:
-        zlngth = np.mean( TRIAS.lengths(), axis=1)
-        zml = np.mean(zlngth)
-        print('   => mean length and stdev of the sides of all triangles =',zml,mjt.StdDev( zml, zlngth ), 'km')
-        del zlngth, zml
-    
-    # Merge triangles into quadrangles:
-    xPxy1, vPids1, vTime1, xQpnts1, vQnam1 = mjt.Tri2Quad( TRIAS, anglRtri=(cfg.rc_Tang_min,cfg.rc_Tang_max),
-                                                      ratioD=cfg.rc_dRatio_max, anglR=(cfg.rc_Qang_min,cfg.rc_Qang_max),
-                                                      areaR=(cfg.rc_Qarea_min,cfg.rc_Qarea_max), areaIdeal=zA_ideal,
-                                                      idbglev=idebug )
-
-    lquit = ( np.shape(xPxy1)==(0,) or np.shape(xQpnts1)==(0,) )
-    if not lquit:
-        (nbP,_), (nbQ,_) = np.shape(xPxy1), np.shape(xQpnts1)                
-        lquit = (nbQ<=0)
-    if lquit:
-        mjt.printEE('  \n *** 0 quads from triangles!!! => exiting!!!')
-        
-    print('\n *** After `Tri2Quad()`: we have '+str(nbQ)+' quadrangles out of '+str(nbP)+' points!\n')
-
-
-    if corigin == 'RGPS':
-        nbQo,nbPo = nbQ,nbP
-        # Check if time deviation accros the 4 vertices of a quadrangle is too large, and cancel it if so...
-        xPxy1, vPids1, vTime1, xQpnts1, vQnam1, _, _ = mjt.CancelQuadVrtcTDev( xPxy1, vPids1, vTime1, xQpnts1, vQnam1,
-                                                                   cfg.rc_t_dev_cancel, mode=mode_ctl_vrtc )
-        (nbP,_), (nbQ,_) = np.shape(xPxy1), np.shape(xQpnts1)
-        print(' *** '+str(nbQo-nbQ)+' quads ('+str(nbPo-nbP)+' points) were supressed for inconsistent time across vertices! (t_dev<'
-              +str(round(cfg.rc_t_dev_cancel/3600.,3))+'h)')
-        
-    # Save the triangular mesh info:
-    mjt.SaveClassPolygon( cf_npzT1, TRIAS, ctype='T', origin=corigin )
-
-    # To be used for other record, indices of Points to keep for Quads:
-    _,ind2keep,_ = np.intersect1d(vIDs, vPids1, return_indices=True); # retain only indices of `vIDs` that exist in `vPids1`
-
-
-    # Plots specific to `jrec==0`:
-    if iplot>0:
-        # We need to find a descent X and Y range for the figures:
-        vrngX = mjt.roundAxisRange( TRIAS.PointXY[:,0], rndKM=50. )
-        vrngY = mjt.roundAxisRange( TRIAS.PointXY[:,1], rndKM=50. )
-        #
-        if iplot>2:
-            # Show triangles on a map:
-            print('\n *** Launching Triangle plot!')
-            kk = mjt.ShowTQMesh( TRIAS.PointXY[:,0], TRIAS.PointXY[:,1], cfig=fdir+'/fig01_Mesh_Triangles_'+cfbase1+'.png',
-                                 ppntIDs=TRIAS.PointIDs,
-                                 TriMesh=TRIAS.MeshVrtcPntIdx, lGeoCoor=False, zoom=rzoom_fig,
-                                 rangeX=vrngX, rangeY=vrngY )
-            
-
-    #
-    #if lExportCloudPoints:  
-    #    # To be saved in a NC file:
-    #    zpid  = np.zeros(nbP, dtype=int)
-    #    zPxy  = np.zeros((nbP,2,Nrec))
-    #    zPgc  = np.zeros((nbP,2,Nrec))
-    #    zmask = np.zeros((nbP,Nrec))
-    #    ztime = np.zeros((nbP,Nrec))
-    #    zPxy[:,:,jr] = xPxy1[:,:]
-    #    for jb in range(nbP):
-    #        [zx,zy] = xPxy1[jb,:]
-    #        #print(' zx,zy =',zx,zy)
-    #        (idx,) = np.where( (np.round(zXY[:,0,jr],6) == round(zx,6)) & (np.round(zXY[:,1,jr],6) == round(zy,6)) )
-    #        #print('idx =',idx)
-    #        if len(idx)!=1:
-    #            mjt.printEE('`len(idx)!=1` !')
-    #        zPgc[jb,:,jr] =  zGC[idx[0],:,jr]
-    #        zpid[jb]      = vIDs[idx[0]]
-    #        zmask[jb,jr] = zmsk[idx[0],jr]
-    #        ztime[jb,jr] =  ztim[idx[0],jr]
-        
-    
-    
-    #######################################################################################################
-
-    ##############
-    # 2nd record #
-    ##############
-
-    jr, jrec, cdats, cdate, cfbase2, cf_npzQ2 = _init4rec_( 1, vRec, vdate, cdate0, cfstr, creskm, crd_ss )
-
-    print('\n *** Quad recycling for jr=',jr)
-
-    QUADS1 = mjt.Quadrangle( xPxy1, xQpnts1, vPids1, vTime1, vQnam1, date=cdats, origin=corigin, reskm_nmnl=reskm )
-
-    if iplot>1:
-        print('\n *** Launching Quad-only plot for Quads at 1st record (BEFORE 2nd pass REMOVAL )!')
-        kk = mjt.ShowTQMesh( QUADS1.PointXY[:,0], QUADS1.PointXY[:,1], cfig=fdir+'/fig03_BEFORE-clean_QUADS1_'+cfbase1+'.png',
-                             ppntIDs=QUADS1.PointIDs, QuadMesh=QUADS1.MeshVrtcPntIdx, qIDs=QUADS1.QuadIDs,
-                             lGeoCoor=False, zoom=rzoom_fig, rangeX=vrngX, rangeY=vrngY )
-    
-    # Recycling Quads found at 1st record (QUADS1):
-    xPxy2, vTime2, xQpnts2, vPids2, vQnam2, vQIDs2  = mjt.RecycleQuads( zXY[:,:,jr], ztim[:,jr], vIDs, QUADS1,  iverbose=idebug )
-
-    # `RecycleQuads()` may drop some quads (and points), so the numbers of quads and points must be
-    # updated here, otherwise the loops below would go beyond the end of `xQpnts2`:
-    (nbP,_), (nbQ,_) = np.shape(xPxy2), np.shape(xQpnts2)
-
-    # Time to spot possible issues in these recycled quads at 2nd record and fix them...
-    ifix = 0 ; # if ifix>0 later, then QUADS1 has to be rebuilt!
-    
-    # Fix #1: possible that some quads that were ok at the first record have become twisted (with a negative area) now
-    # at the second record:
-    nbQo,nbPo = nbQ,nbP
-    zQcoor = np.array( [ xPxy2[xQpnts2[jQ,:],:] for jQ in range(nbQ) ])
-    zareas = mjt.QuadsAreas( zQcoor )
-    if np.any(zareas < 0.):
-        print('WARNING: some quads have become twisted (negative area) in the second record (recycling)!')
-        (idxFU,) = np.where(zareas < 0.)
-        nFU = len(idxFU)
-        print('       => '+str(nFU)+' of such quads...')
-        print('       => calling `CancelQuadNegArea()` !')
-        #
-        xPxy2, vPids2, vTime2, xQpnts2, vQnam2, idxQk, idxPk = mjt.CancelQuadNegArea( xPxy2, vPids2, vTime2, xQpnts2, vQnam2 )
-        #
-        (nbP,_), (nbQ,_) = np.shape(xPxy2), np.shape(xQpnts2)
-        if nbQo-nbQ != nFU:
-            mjt.printEE('`nbQo-nbQ != nFU` (Areas) !')
-        #
-        print('    * '+str(nbQo-nbQ)+' quads in second records had to be supressed because of negative area!!!')
-        print('       => cancelling the same quads at 1st record as well!')
-        xPxy1, vPids1, vTime1, xQpnts1, vQnam1, _ = mjt.KeepSpcfdQuads( idxQk, xPxy1, vPids1, vTime1, xQpnts1, vQnam1 )
-        ifix+=1
-    #
-    del zQcoor, zareas
-        
-    # Fix #2: here too, we must ensure that no quadrangle bears too much time inconsitency across vertices:
-    if corigin == 'RGPS':
-        nbQo,nbPo = nbQ,nbP
-        # Check if time deviation accros the 4 vertices of a quadrangle is too large, and cancel it if so...
-        xPxy2, vPids2, vTime2, xQpnts2, vQnam2, idxQk, idxPk = mjt.CancelQuadVrtcTDev( xPxy2, vPids2, vTime2, xQpnts2, vQnam2,
-                                                                   cfg.rc_t_dev_cancel, mode=mode_ctl_vrtc )
-        (nbP,_), (nbQ,_) = np.shape(xPxy2), np.shape(xQpnts2)
-        if nbQ<nbQo:
-            print('    * '+str(nbQo-nbQ)+' quads in second records had to be supressed because of vertices time inconsistencies!!!')
-            print('       => cancelling the same quads at 1st record as well!')
-            xPxy1, vPids1, vTime1, xQpnts1, vQnam1, _ = mjt.KeepSpcfdQuads( idxQk, xPxy1, vPids1, vTime1, xQpnts1, vQnam1 )
-            ifix+=1
-
-    
-                
-    # Conversion to the `Quadrangle` class (+ we change IDs from triangle world [0:nT] to that of quad world [0:nQ]):
-    if ifix>0:
-        QUADS1 = mjt.Quadrangle( xPxy1, xQpnts1, vPids1, vTime1, vQnam1, date=cdats, origin=corigin, reskm_nmnl=reskm )        
-    QUADS2     = mjt.Quadrangle( xPxy2, xQpnts2, vPids2, vTime2, vQnam2, vQIDs=vQIDs2, date=cdats, origin=corigin, reskm_nmnl=reskm )
-
-    del xPxy1, xQpnts1, vPids1, vTime1, vQnam1
-    del xPxy2, xQpnts2, vPids2, vTime2, vQnam2, vQIDs2
-
-
-    if QUADS1.nP!=nbP or QUADS1.nQ!=nbQ or QUADS2.nP!=nbP or QUADS2.nQ!=nbQ:
-        mjt.printEE('problem in the final number of quads and points!!!')    
-    print('\n *** Finally, we have '+str(nbQ)+' quadrangles out of '+str(nbP)+' points!\n')  
-    
-    k1 = mjt.QuadStat( 0, QUADS1, resolkm=reskm, tolArea=cfg.rc_maxDevMeanAreaQuads )
-    k2 = mjt.QuadStat( 1, QUADS2, resolkm=reskm, tolArea=cfg.rc_maxDevMeanAreaQuads )
-    
-    # Save the quadrangular mesh info:
+    # Save the quadrangular mesh info (same files as before, read by `deformation.py`):
     mjt.SaveClassPolygon( cf_npzQ1, QUADS1, ctype='Q', origin=corigin, reskm_nmnl=reskm )
     mjt.SaveClassPolygon( cf_npzQ2, QUADS2, ctype='Q', origin=corigin, reskm_nmnl=reskm )
-    
-        
-    if iplot>0:
 
-        if iplot>1:
-            # Show triangles together with the quadrangles on a map:
-            print('\n *** Launching Triangle+Quad plot!')
-            kk = mjt.ShowTQMesh( TRIAS.PointXY[:,0], TRIAS.PointXY[:,1], cfig=fdir+'/fig02_TRI1_'+cfbase1+'.png',
-                                 ppntIDs=TRIAS.PointIDs, TriMesh=TRIAS.MeshVrtcPntIdx,
-                                 pX_Q=QUADS1.PointXY[:,0], pY_Q=QUADS1.PointXY[:,1], QuadMesh=QUADS1.MeshVrtcPntIdx,
-                                 lGeoCoor=False, zoom=rzoom_fig, rangeX=vrngX, rangeY=vrngY )
-            
+    # Figures of the quads at the 2 records (only if `iplot>0`, 0 by default). The plot of the triangles
+    # (`iplot>1`) is not possible any longer, as the triangles stay inside `QuadMesh2Rec()`:
+    if iplot>0:
+        vrngX = mjt.roundAxisRange( QUADS1.PointXY[:,0], rndKM=50. )
+        vrngY = mjt.roundAxisRange( QUADS1.PointXY[:,1], rndKM=50. )
+
         if iplot>2:
             # Show only points composing the quadrangles:
             kk = mjt.ShowTQMesh( QUADS1.PointXY[:,0], QUADS1.PointXY[:,1], cfig=fdir+'/fig03a_QUADS1_'+cfbase1+'.png',
                                  ppntIDs=QUADS1.PointIDs, lGeoCoor=False, zoom=rzoom_fig )
-        
+
         # Show only the quads with only the points that define them:
         print('\n *** Launching Quad-only plot for Quads at 1st record!')
         kk = mjt.ShowTQMesh( QUADS1.PointXY[:,0], QUADS1.PointXY[:,1], cfig=fdir+'/fig03_QUADS1_'+cfbase1+'.png',
@@ -479,12 +216,6 @@ if __name__ == '__main__':
                              ppntIDs=QUADS2.PointIDs, QuadMesh=QUADS2.MeshVrtcPntIdx, qIDs=QUADS2.QuadIDs,
                              lGeoCoor=False, zoom=rzoom_fig, rangeX=vrngX, rangeY=vrngY )
 
-        
-        #kk = mjt.ShowQuads( QUA.PointXY[QUA.MeshVrtcPntIdx,:], cfig=fdir+'/fig04_Quadrangles_'+cfbase+'.png', rangeX=vrngX, rangeY=vrngY )
-
-
-
-    del TRIAS, QUADS1, QUADS2
+    del QUADS1, QUADS2
 
     print('\n --- Over!\n')
-    

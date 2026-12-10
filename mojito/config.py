@@ -16,23 +16,23 @@ def controlModeName( caller, mode ):
         print('ERROR [config.controlModeName::'+caller+']: unknow mode: '+mode+'!')
         exit(0)
     return 0
-    
+
 
 def initialize( mode='model' ):
     '''
     '''
     import numpy as np
     from os import environ
-    #    
-    global rc_day2sec, nc_min_buoys_in_batch, nc_forced_batch_length, nc_min_cnsctv, rc_dev_dt_Nmnl, nc_min_buoys_in_batch
-    global rc_dt_pair_min, rc_dt_pair_max
+    #
+    global rc_day2sec, nc_min_buoys_in_batch, nc_forced_batch_length, nc_min_cnsctv, nc_min_buoys_in_batch
+    global rc_dt_pair_min, rc_dt_pair_max, lc_time_chck_rec2
     global data_dir
     global lc_drop_overlap, rc_Dtol_km
     global rc_Tang_min, rc_Tang_max
-    global lc_accurate_time    
+    global lc_accurate_time
     global lc_cancelShore, fdist2coast_nc, nc_MinDistFromLand
     global rcV_sckm, rcV_d_ss
-    
+
     lk = controlModeName( 'initialize', mode )
 
     rc_day2sec = 24*3600
@@ -41,33 +41,42 @@ def initialize( mode='model' ):
 
     lc_cancelShore      = True
     nc_MinDistFromLand  = 100. ; # how far from the nearest coast should our buoys be? [km]
-    
-    
-    nc_forced_batch_length = 2 ; # enforce the length of a batch (each batch will have a maximum of `nc_forced_batch_length` records)
-    nc_min_cnsctv = 2          ; # minimum number of consecutive buoy positions to store (>=2, because we need to do a d/dt)    
 
-    rc_dev_dt_Nmnl = 6*3600    ; # RGPS: max. allowed dev. from the nominal `dt0_RGPS` (~ 3 days) between 2 consecutive records of buoy [s]
-    if mode in ['xlose']:
-        rc_dev_dt_Nmnl = 24*3600 ; # max. allowed dev. from the nominal `dt0_RGPS` (~ 3 days) between 2 consecutive records of buoy [s]
+
+    nc_forced_batch_length = 2 ; # enforce the length of a batch (each batch will have a maximum of `nc_forced_batch_length` records)
+    nc_min_cnsctv = 2          ; # minimum number of consecutive buoy positions to store (>=2, because we need to do a d/dt)
+
     if mode in ['rgps_map']:
         nc_MinDistFromLand  = 50. ; # how far from the nearest coast should our buoys be? [km]
-        rc_dev_dt_Nmnl = 24*3600  ; # lolo 2024 !
 
     # Window of accepted time intervals `dt` between the 2 positions of a buoy (pair of records) [s]:
     # the next position is accepted if `rc_dt_pair_min < dt < rc_dt_pair_max` (and, if several, the one
-    # closest to the nominal 3 days `dt0_RGPS` is used). Only used by the new single-script pipeline
-    # (`ScanBatchesRGPS()`), the old scripts still use `dt0_RGPS +- rc_dev_dt_Nmnl`.
+    # closest to the nominal 3 days `dt0_RGPS` is used). Used everywhere: by the driver `rgps_deformation.py`
+    # and by the bash chain of scripts (`rgps/00_scan_batches.py`). (It replaces the older setting
+    # `rc_dev_dt_Nmnl`, a tolerance around 72h: 6h, or 24h in modes 'xlose' and 'rgps_map'.)
     # In RGPS data (1996-1997) the time between 2 consecutive positions of a buoy has 2 sharp peaks:
     # 72h (~52% of the pairs) and ~94h (~19%). The old window, 72h +- 6h, rejected all the ~94h pairs
-    # (about 28% of the usable pairs). The window 64h-100h keeps both peaks.
-    # => to reproduce the old chain exactly, use `rc_dt_pair_min,rc_dt_pair_max = 66h,78h`.
-    rc_dt_pair_min =  64*3600
-    rc_dt_pair_max = 100*3600
+    # (about 28% of the usable pairs). A wider window, like 60h-100h, would keep both peaks.
+    # Default: 66h-78h, i.e. 3 days +-6h (same as the old chain of scripts).
+    rc_dt_pair_min =  66*3600
+    rc_dt_pair_max =  78*3600
+    # => to significantly increase the selection, use `rc_dt_pair_min,rc_dt_pair_max = 60h,100h`
+    #    (and then set `lc_time_chck_rec2 = False` below, or use `--no-time-chck-rec2` with the driver).
     if mode in ['xlose','rgps_map']:
         # These modes used a wider tolerance (+-24h) around 72h, kept as it was:
         rc_dt_pair_min =  48*3600
         rc_dt_pair_max =  96*3600
-        
+
+    # Time check at the 2nd record of a batch ("too far from the mean time of all the points of the record"),
+    # in `BatchCloud2Rec()` / `01_selection_xy.py` (`BatchTimeSanityCheck()`) and in `DeformationFromQuads()` /
+    # `deformation.py` (`CheckTimeConsistencyQuads()`). The check at the 1st record is always done.
+    #  * True  => done at both records (old behavior): fine with a narrow window around 72h (like 66h-78h, or 48h-96h
+    #             in modes 'xlose' and 'rgps_map', with which it was always done);
+    #  * False => only at the 1st record: !!! SET IT TO False WHEN YOU WIDEN THE WINDOW ABOVE (like 60h-100h) !!!
+    #             because the 2nd-record times are then spread on purpose (~72h and ~94h successors), and the
+    #             check would remove the ~94h buoys again, or stop the batch.
+    lc_time_chck_rec2 = True
+
     lc_drop_overlap = False ; # Because this is done in Quad generation...
     rc_Dtol_km = 5. # (if lc_drop_overlap) tolerance distance in km below which we cancel 1 of the 2 buoys! => for both `l_drop_tooclose` & `lc_drop_overlap`
     #               # Should be same as `rc_d_ss` for 10km as in "updateConfig4Scale()"
@@ -77,7 +86,7 @@ def initialize( mode='model' ):
     # Selection of appropriate quadrangles:
     rc_Tang_min =   5. ; # minimum angle tolerable in a triangle [degree]
     rc_Tang_max = 160. ; # maximum angle tolerable in a triangle [degree]
-    
+
 
     data_dir = environ.get('DATA_DIR')
     if data_dir==None:
@@ -108,11 +117,11 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
     global rc_MinDef, rc_MaxDef
     global rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig
     global lc_StrictPDF, rc_def_min_pdf, rc_def_max_pdf
-    
+
     irk = int(res_km)
 
     lk = controlModeName( 'updateConfig4Scale', mode )
-    
+
     rc_maxDevMeanAreaQuads = 3. * res_km/20. ; # +- tolerance in [km] on the MEAN scale of quadrangles in a batch
     #                               #    to accept a given scale. Ex: average scale of quadrangle = 15.9 km is accepted for 15 km !!
 
@@ -121,14 +130,14 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
 
     rcFracOverlapOK = 0.05 ; # when multi-realisation of coarsening (`rd_ss`) tells how much the two quadrangles from 2 different realisations can overlap (area),
     #                        # as a fraction of the nominal areas (=`reskm*reskm`)
-    
+
     # Extremas for deformations, in [day^-1]:
     rc_MaxDef = 2.
     if mode in ['rgps']:
         rc_MinDef = 8.e-5   ; # Because noisy at tiny deformation!!! Based on scatter plot of scaling at 10km
     else:
         rc_MinDef = 1.e-15  ; # ~ 0 !
-    
+
     # Extremas for deformations for PDFs only:
     lc_StrictPDF = False
     if lc_StrictPDF:
@@ -137,7 +146,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
     else:
         rc_def_max_pdf =  0.5   ; # `2.0`for Anton in Olason al. 2022 !
         rc_def_min_pdf =  0.001 ; # Like Anton for Olason al. 2022 !
-    
+
     # Extremas for deformations for figures only:
     rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig =  1., 1., 1.,0.1
 
@@ -146,7 +155,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
         rc_Qang_max = 140.
         rc_dRatio_max = 0.5 ; # value that `max(h1/h2,h2/h1)-1` should not exceed! h1 being the "height" and "width" of the quadrangle
         #
-    elif mode in ['rgps','rgps_track']:        
+    elif mode in ['rgps','rgps_track']:
         rc_Qang_min =  40.  ; # minimum angle tolerable in a quadrangle [degree]
         rc_Qang_max = 140.
         rc_dRatio_max = 0.5 ; # value that `max(h1/h2,h2/h1)-1` should not exceed! h1 being the "height" and "width" of the quadrangle
@@ -154,12 +163,12 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
         if irk in [640]:
             rc_Qang_min =  20. ; # minimum angle tolerable in a quadrangle [degree]
         #
-    elif mode in ['rgps_PX']:        
+    elif mode in ['rgps_PX']:
         rc_Qang_min =  30.  ; # minimum angle tolerable in a quadrangle [degree]
         rc_Qang_max = 150.
         rc_dRatio_max = 0.7 ; # value that `max(h1/h2,h2/h1)-1` should not exceed! h1 being the "height" and "width" of the quadrangle
         #
-    elif mode in ['rgps_map']:        
+    elif mode in ['rgps_map']:
         rc_Qang_min =  20.  ; # minimum angle tolerable in a quadrangle [degree]
         rc_Qang_max = 160.
         rc_dRatio_max = 1. ; # value that `max(h1/h2,h2/h1)-1` should not exceed! h1 being the "height" and "width" of the quadrangle
@@ -176,7 +185,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
 
 
 
-    
+
     if mode=='rgps_map' and irk>10:
         print('ERROR [updateConfig4Scale]: "mode=rgps_map" is only meant to be used at 10km !!!')
         exit(0)
@@ -185,21 +194,21 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
     if mode=='idealized':
 
         print(' #### IDEALIZED ####')
-        
+
         rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig =  0.12, 0.12, 1.2, 0.01
         rc_def_max_pdf =  2.
 
 
-        
+
     else:
 
-        
+
         if irk==10:
             rc_d_ss = 5.5
             rcFracOverlapOK = 1.e-9
-            rc_maxDevMeanAreaQuads = 2        
+            rc_maxDevMeanAreaQuads = 2
             rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig =  0.12, 0.12, 0.12, 0.01
-            if mode in ['thorough','model']:            
+            if mode in ['thorough','model']:
                 rc_Qarea_min, rc_Qarea_max = 9.75*9.75, 10.25*10.25
             elif mode=='rgps_map':
                 #rc_maxDevMeanAreaQuads = 5
@@ -230,7 +239,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             rcFracOverlapOK = 0.05
             rc_maxDevMeanAreaQuads = 8
             rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 0.5e-1, 0.5e-1, 0.5e-1, 0.01
-            if mode=='model':            
+            if mode=='model':
                 #rc_Qarea_min, rc_Qarea_max = 39.5*39.5, 40.5*40.5
                 rc_Qarea_min, rc_Qarea_max = 39.*39., 41.*41.
             else:
@@ -241,7 +250,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             rcFracOverlapOK = 0.05 ; #old
             rc_maxDevMeanAreaQuads = 16
             rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 1.e-1, 1.e-1, 1.e-1, 0.025
-            if mode=='model':            
+            if mode=='model':
                 rc_Qarea_min, rc_Qarea_max = 78.*78., 82.*82.
             else:
                 rc_Qarea_min, rc_Qarea_max = 70*70, 90*90
@@ -253,7 +262,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             #rcFracOverlapOK = 0.2 ;# 2024?
             rc_maxDevMeanAreaQuads = 32
             rc_div_max_fig, rc_shr_max_fig, rc_tot_max_fig, rc_df_fig = 7.5e-2, 7.5e-2, 7.5e-2, 0.02
-            if mode=='model':            
+            if mode=='model':
                 rc_Qarea_min, rc_Qarea_max = 156*156, 164*164
             else:
                 rc_Qarea_min, rc_Qarea_max = 140*140, 180*180
@@ -266,7 +275,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             if mode=='model':
                 rc_Qarea_min, rc_Qarea_max =  312*312, 328*328
             else:
-                rc_Qarea_min, rc_Qarea_max =  280*280, 360*360            
+                rc_Qarea_min, rc_Qarea_max =  280*280, 360*360
             #
         elif irk==640:
             rc_d_ss = 636.
@@ -286,8 +295,8 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
             print('ERROR [updateConfig4Scale()]: scale "'+str(irk)+' km" is unknown!'); exit(0)
 
 
-            
-        
+
+
     if mode in ['rgps','rgps_track']:
         from math import log2
         # scales = np.array([2**i * 10 for i in range(7)])
@@ -300,10 +309,10 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
         zrk = float(irk)
         if irk==10:
             zrk = 10.25
-        ilw, iuw = zrk-zdA_tol , zrk+zdA_tol        
+        ilw, iuw = zrk-zdA_tol , zrk+zdA_tol
         rc_Qarea_min, rc_Qarea_max = ilw*ilw, iuw*iuw
 
-    
+
     if ltalk: print(' *** [updateConfig4Scale](): upper and lower bound for scale "'+str(res_km)+' km":', np.sqrt([rc_Qarea_min, rc_Qarea_max]))
     if ltalk:
         print('              => rc_Qarea_min, Qarea_Nom, rc_Qarea_max =',rc_Qarea_min, res_km*res_km, rc_Qarea_max,'km^2')
@@ -317,7 +326,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
     #    a quadrangle can involve points that are too distant from one another in terms of time
     #    => we disregard any quadrangles which standard deviation of the time of the 4 positions
     #       excess `t_dev_cancel` seconds !
-    
+
     rc_t_dev_cancel = 60
 
     if mode in ['rgps','rgps_track','rgps_map']:
@@ -335,7 +344,7 @@ def updateConfig4Scale( res_km,  mode='model', ltalk=True ):
         elif res_km>=600.:
             rc_t_dev_cancel = 12*3600 ; #???
             #rc_t_dev_cancel = 24*3600 ; #ok...
-                
+
     if rc_t_dev_cancel > 60:
         if ltalk: print('\n *** `rc_t_dev_cancel` updated to ',rc_t_dev_cancel/3600,'hours!')
 

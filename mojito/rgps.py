@@ -102,13 +102,13 @@ def LoadData4TimeRange( idate1, idate2, fRGPS, l_doYX=False ):
         return nPr, nBu, zIDsU, ztime0, zIDs0, zlat0, zlon0
 
 
-def ValidUpComingRecord( time_min, kidx, ptime0, pBIDs0, devdtNom=6*3600, dtWin=None ):
+def ValidUpComingRecord( time_min, kidx, ptime0, pBIDs0, dtWin ):
     '''
         * time_min: date at the lower time bound of the considered time bin [s]
-        * dtWin:    optional (dt_min,dt_max) window [s] of accepted time intervals to the upcoming position:
-                    accepted if `dt_min < dt < dt_max`. If not given (old behavior), the window is
-                    `dt0_RGPS-devdtNom < dt < dt0_RGPS+devdtNom`. In both cases, if several positions are
-                    accepted, the one closest to `dt0_RGPS` is used.
+        * dtWin:    (dt_min,dt_max) window [s] of accepted time intervals to the upcoming position, normally
+                    `(cfg.rc_dt_pair_min, cfg.rc_dt_pair_max)`: accepted if `dt_min < dt < dt_max`. If several
+                    positions are accepted, the one closest to `dt0_RGPS` is used.
+                    (Before, a symmetric tolerance `devdtNom` around `dt0_RGPS` could be given instead: removed.)
         * kidx:     integer => the index that accesses the currently treated buoy in the `*0` original arrays like `ptime0` or `pBIDs0`!
         * ptime0:   unmasked original time array data
         * pBIDs0:   masked original array of IDs (it is masked outside the whole period of interest)
@@ -116,7 +116,7 @@ def ValidUpComingRecord( time_min, kidx, ptime0, pBIDs0, devdtNom=6*3600, dtWin=
        RETURNS:
             * nbROK: number of ok records for this point
                      0 -> this buoy (kID) has a mono record in the whole period (not only in the bin) => should be canceled
-                     1 -> this point (kidx) has successors in time but none is reasonably timed (based on dt0_RGPS & devdtNom)
+                     1 -> this point (kidx) has successors in time but none is reasonably timed (based on `dtWin`)
                      2 -> a "reasonably-timed" upcoming position has been found for this buoy
             * zidx0_recs: valid records including this one aka `kidx` in first position
 
@@ -151,14 +151,9 @@ def ValidUpComingRecord( time_min, kidx, ptime0, pBIDs0, devdtNom=6*3600, dtWin=
         idxT0 = idxBuoy[0]
         zt0   = ptime0[idxT0] ; # the first time position inside this bin
         ztUC  = zt0 + dt0_RGPS
-        # Reasonable lower and upper time bounds for the successor point: either from the given
-        # window `dtWin`, or (old behavior) symmetric around the nominal `dt0_RGPS`:
-        if dtWin:
-            ztR1  = zt0 + dtWin[0]
-            ztR2  = zt0 + dtWin[1]
-        else:
-            ztR1  = ztUC - devdtNom ; # Reasonable lower time bond for successor point
-            ztR2  = ztUC + devdtNom ; # Reasonable upper time bond for successor point
+        # Reasonable lower and upper time bounds for the successor point, from the window `dtWin`:
+        ztR1  = zt0 + dtWin[0]
+        ztR2  = zt0 + dtWin[1]
         #
         ll1 = (ptime0[idxBuoy]>ztR1)
         ll2 = (ptime0[idxBuoy]<ztR2)
@@ -343,7 +338,7 @@ def mergeNPZ( list_npz_files, t_ref, cf_out='merged_file.npz', iverbose=0 ):
 
 
 
-def EMO2( pIDs, ptime, pIDsRef0, ptimeRef0, pidx0, binTctr, criterion='nearest', devdtNom=3600*6, dtWin=None, iverbose=0 ):
+def EMO2( pIDs, ptime, pIDsRef0, ptimeRef0, pidx0, binTctr, dtWin, criterion='nearest', iverbose=0 ):
     '''
 
                         "  Exclude Muti-Occurences of a given buoy under a given time period"
@@ -359,8 +354,9 @@ def EMO2( pIDs, ptime, pIDsRef0, ptimeRef0, pidx0, binTctr, criterion='nearest',
             * pIDsRef0 : 1D array of integers containing buoy IDs the "0" reference
             * pidx0    : 1D array of integers containing indices that do this: pIDs == pIDsRef0[pidx0]
             * binTctr  : time at center of time bin/range we are dealing with [s] (UNIX time)
-            * dtWin    : optional (dt_min,dt_max) window [s] for an acceptable successor: `dt_min < dt < dt_max`.
-                         If not given (old behavior): `|dt - dt0_RGPS| < devdtNom`.
+            * dtWin    : (dt_min,dt_max) window [s] for an acceptable successor: `dt_min < dt < dt_max`, normally
+                         `(cfg.rc_dt_pair_min, cfg.rc_dt_pair_max)` (before, a symmetric tolerance `devdtNom`
+                         around `dt0_RGPS` could be given instead: removed)
             * criterion: criterion used to decide which of the multi-occurence of the same buoy within the time bin/range should stay!
                          - 'nearest' => keep the occurence closest to that of center of time bin
                          - 'first'  => keep the occurence closest to begining of time bin
@@ -416,20 +412,12 @@ def EMO2( pIDs, ptime, pIDsRef0, ptimeRef0, pidx0, binTctr, criterion='nearest',
             jm = 0
             for idx0 in idxMlt0:
                 zt0 = ptimeRef0[idx0]
-                ztf_ideal = zt0 + dt0_RGPS
                 (idxFuture0,) = np.where( (pIDsRef0==jMO) & (ptimeRef0>zt0) )
                 if len(idxFuture0)>0:
-                    if dtWin:
-                        # Acceptable successor: any future position inside the given `dt` window:
-                        zdtF = ptimeRef0[idxFuture0] - zt0
-                        if np.any( (zdtF > dtWin[0]) & (zdtF < dtWin[1]) ):
-                            isuccess[jm] = 1
-                    else:
-                        # Old behavior: the future position closest to `dt0_RGPS` is within `devdtNom` of it:
-                        zdevFideal = np.abs(ptimeRef0[idxFuture0] - ztf_ideal)
-                        kK = np.argmin(zdevFideal)
-                        if zdevFideal[kK] < devdtNom:
-                            isuccess[jm] = 1
+                    # Acceptable successor: any future position inside the `dt` window:
+                    zdtF = ptimeRef0[idxFuture0] - zt0
+                    if np.any( (zdtF > dtWin[0]) & (zdtF < dtWin[1]) ):
+                        isuccess[jm] = 1
                 jm += 1
             #
             NpS = np.sum(isuccess)
@@ -619,8 +607,7 @@ def ScanBatchesRGPS( idt1, idt2, dt_bin_sec, Nb, vIDsU0, vtime0, vIDs0, vlat0, v
     # Load `distance to coast` data:
     vlon_dist, vlat_dist, xdist = LoadDist2CoastNC( cfg.fdist2coast_nc )
 
-    # Window of accepted time intervals `dt` between the 2 positions of a buoy (see `config.py`).
-    # This is the only change of logic compared to `00_scan_batches.py`, which used `72h +- rc_dev_dt_Nmnl`:
+    # Window of accepted time intervals `dt` between the 2 positions of a buoy (see `config.py`):
     zdtWin = ( cfg.rc_dt_pair_min, cfg.rc_dt_pair_max )
     print('\n *** Accepted time interval between the 2 positions of a buoy: '
           +str(zdtWin[0]/3600.)+'h < dt < '+str(zdtWin[1]/3600.)+'h')
@@ -809,7 +796,7 @@ def ScanBatchesRGPS( idt1, idt2, dt_bin_sec, Nb, vIDsU0, vtime0, vIDs0, vlat0, v
 
 
 def BatchCloud2Rec( jS, vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0, vtime0, vlat0, vlon0, vykm0, vxkm0,
-                    max_t_dev_allowed_in_bin, idebug=0 ):
+                    max_t_dev_allowed_in_bin, iplot=0, idebug=0 ):
     '''
        Builds the 2-record cloud of points of batch #`jS`: this is the code of the loop on batches of the
        `__main__` of `rgps/01_selection_xy.py`, moved here without any change in the logic.
@@ -826,6 +813,8 @@ def BatchCloud2Rec( jS, vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0, vtime0, vlat0
                         for the same period as used in `ScanBatchesRGPS()`
         * max_t_dev_allowed_in_bin: inside a record, max time deviation of a point from the mean time
                         of all the points [s]
+        * iplot: >0 => same figure as `01_selection_xy.py`: the buoys of the batch on the Arctic map, one
+                        figure per record, `./figs/SELECTION/SELECTION_RGPS_S<jS>_dt<dtbin>_<date>.png`
 
        Returns:
         * a `Cloud2R` object, or `None` if the batch has to be forgotten (mean time of the buoys outside
@@ -935,14 +924,13 @@ def BatchCloud2Rec( jS, vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0, vtime0, vlat0
     # Now, in each record of the batch we should exclude buoys which time position is just too far
     # away from the mean of all buoys
     # => if such a buoy is canceld at batch # k, it should also be canceled at following records
-    # The "too far from the mean time" test is done at both records only with the old `dt` window
-    # (72h +- rc_dev_dt_Nmnl), to reproduce the old chain exactly. With a wider window (like 64h-100h)
-    # the 2nd-record times are spread on purpose (successors at ~72h and ~94h), so the test is only done
-    # at the 1st record. The quads still need consistent vertex times at both records later
-    # (`rc_t_dev_cancel`), so no quad can mix a ~72h and a ~94h successor:
-    lOldWin = ( cfg.rc_dt_pair_min == dt0_RGPS-cfg.rc_dev_dt_Nmnl and cfg.rc_dt_pair_max == dt0_RGPS+cfg.rc_dev_dt_Nmnl )
+    # The "too far from the mean time" test is done at the 2nd record only if `cfg.lc_time_chck_rec2` (see
+    # `config.py`): with a wide `dt` window (like 60h-100h) the 2nd-record times are spread on purpose
+    # (successors at ~72h and ~94h), so the test must then only be done at the 1st record. The quads still
+    # need consistent vertex times at both records later (`rc_t_dev_cancel`), so no quad can mix a ~72h and
+    # a ~94h successor:
     iFU, xmsk, nBpR = BatchTimeSanityCheck( cs, ztim, xmsk, nBpR, max_t_dev_allowed_in_bin, zTbin_bounds,
-                                            lAllRecs=lOldWin, iverbose=2 )
+                                            lAllRecs=cfg.lc_time_chck_rec2, iverbose=2 )
     #
     del ztim
 
@@ -998,6 +986,24 @@ def BatchCloud2Rec( jS, vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0, vtime0, vlat0
         #
         print('\n *** UPDATE: "sub-sampling" cleaning at scale of '+str(cfg.rc_Dtol_km)+' km => '+str(NvB)+' buoys left to follow! ('+str(Nrm)+' removed)')
 
+    # Name of the batch, as in the name of the `nc/SELECTION_*.nc` file of `01_selection_xy.py`: batch number,
+    # width of the time bins [h] (same for all bins), bounds of the time bins of the 1st and last records
+    # (at the hour precision), like 'RGPS_S000_dt6_19970101h12_19970101h18'. Used in the names of the figures:
+    cdtbin_h = str( int( round( (vTbin[0,2]-vTbin[0,1])/3600. ) ) )
+    cout_root = 'RGPS_S'+'%3.3i'%(jS)+'_dt'+cdtbin_h
+    cdt1, cdt2 = epoch2clock(VT[0,1]).split(':')[0] , epoch2clock(VT[-1,2]).split(':')[0]
+    cdt1, cdt2 = cdt1.replace('-','').replace('_','h') , cdt2.replace('-','').replace('_','h')
+    cfname = cout_root+'_'+cdt1+'_'+cdt2
+
+    # Figure of `01_selection_xy.py`: batch time evolution on the Arctic map (with the masked positions,
+    # before the float32 rounding of the file, as in the old script):
+    if iplot>0:
+        from os import makedirs
+        from .plot import ShowBuoysMap_Trec
+        makedirs( './figs/SELECTION', exist_ok=True )
+        kf = ShowBuoysMap_Trec( vtim, np.ma.masked_where( xmsk==0, xlon ), np.ma.masked_where( xmsk==0, xlat ),
+                                cnmfig='SELECTION/SELECTION_'+cout_root, clock_res='d', NminPnts=cfg.nc_min_buoys_in_batch )
+
     # Build the `Cloud2R` object with EXACTLY what the next script used to read back from the
     # `SELECTION_*.nc` file (`ncSaveCloudBuoys()` then `LoadNCdataMJT(..., convention='F')`),
     # so that the results are identical to those of the old chain of scripts:
@@ -1026,7 +1032,7 @@ def BatchCloud2Rec( jS, vTbin, ZNB_ini, ZjtBinN, ZIDs, ZNRc, ZIX0, vtime0, vlat0
 
     CLD = Cloud2R( vdate=np.ma.getdata(vtim).astype(int), vIDs=np.array(vIDs, dtype=int),
                    xGC=xGC, xXY=xXY, xmsk=xmsk.T.astype('i1'), xtim=ztpos.T,
-                   origin='RGPS', cbatch='S'+'%3.3i'%(jS) )
+                   origin='RGPS', cbatch='S'+'%3.3i'%(jS), cfname=cfname )
 
     print('   * Batch =',jS,' => 2-record cloud of '+str(NvB)+' points ready!')
     return CLD
